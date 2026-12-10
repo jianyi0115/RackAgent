@@ -1,0 +1,280 @@
+<Window x:Class="RackAgent.Views.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="clr-namespace:RackAgent.ViewModels"
+        xmlns:views="clr-namespace:RackAgent.Views"
+        Title="RackAgent"
+        Height="760"
+        Width="1000"
+        MinHeight="520"
+        MinWidth="720"
+        Background="#F5F7FB"
+        SnapsToDevicePixels="True">
+    <Window.Resources>
+        <Style x:Key="RoundedButtonBase" TargetType="Button">
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="White" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Padding" Value="14,7" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="9"
+                                Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.5" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="HeaderButtonStyle" TargetType="Button" BasedOn="{StaticResource RoundedButtonBase}">
+            <Setter Property="Background" Value="#E9EEF7" />
+            <Setter Property="Foreground" Value="#0F172A" />
+        </Style>
+
+        <Style x:Key="PrimarySmallButtonStyle" TargetType="Button" BasedOn="{StaticResource RoundedButtonBase}">
+            <Setter Property="Background" Value="#2563EB" />
+        </Style>
+
+        <Style x:Key="SendButtonStyle" TargetType="Button" BasedOn="{StaticResource RoundedButtonBase}">
+            <Setter Property="Background" Value="#2563EB" />
+            <Setter Property="Padding" Value="24,0" />
+            <Setter Property="MinWidth" Value="92" />
+            <Setter Property="Height" Value="52" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="FontSize" Value="14" />
+            <Setter Property="Content" Value="发送" />
+            <Setter Property="Command" Value="{Binding SendCommand}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                    <Setter Property="Content" Value="停止" />
+                    <Setter Property="Command" Value="{Binding StopCommand}" />
+                    <Setter Property="Background" Value="#E11D48" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="White" BorderBrush="#E5EAF2" BorderThickness="0,0,0,1" Padding="22,14">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Border Width="30" Height="30" CornerRadius="8" Background="#2563EB" Margin="0,0,10,0">
+                        <TextBlock Text="G" Foreground="White" FontWeight="Bold" FontSize="16"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Text="RackAgent" FontSize="18" FontWeight="SemiBold" Foreground="#0F172A" VerticalAlignment="Center" />
+                    <Border Background="#EEF2FF" CornerRadius="8" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ToolCountText}" FontSize="11" Foreground="#4338CA" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding ModelText}" Foreground="#64748B" FontSize="12" Margin="0,0,14,0" VerticalAlignment="Center" />
+                    <Button Content="新对话" Command="{Binding NewConversationCommand}" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,8,0" />
+                    <Button Content="设置" Command="{Binding OpenSettingsCommand}" Style="{StaticResource PrimarySmallButtonStyle}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <ScrollViewer x:Name="MessagesScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="18,14">
+            <ItemsControl ItemsSource="{Binding Messages}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="{x:Type vm:ChatMessageViewModel}">
+                        <StackPanel x:Name="Root" Margin="0,6">
+                            <StackPanel.Style>
+                                <Style TargetType="StackPanel">
+                                    <Setter Property="HorizontalAlignment" Value="Left" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.User}">
+                                            <Setter Property="HorizontalAlignment" Value="Right" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Tool}">
+                                            <Setter Property="HorizontalAlignment" Value="Center" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Error}">
+                                            <Setter Property="HorizontalAlignment" Value="Center" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Info}">
+                                            <Setter Property="HorizontalAlignment" Value="Center" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </StackPanel.Style>
+
+                            <StackPanel Orientation="Horizontal" Margin="4,0,4,4">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                        <Setter Property="HorizontalAlignment" Value="Left" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsChatBubble}" Value="True">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.User}">
+                                                <Setter Property="HorizontalAlignment" Value="Right" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <TextBlock Text="{Binding Sender}" FontSize="11" Foreground="#64748B" FontWeight="SemiBold" />
+                                <TextBlock Text=" · " FontSize="11" Foreground="#94A3B8" />
+                                <TextBlock Text="{Binding TimeText}" FontSize="11" Foreground="#94A3B8" />
+                            </StackPanel>
+
+                            <Border MaxWidth="680">
+                                <Border.Style>
+                                    <Style TargetType="Border">
+                                        <Setter Property="CornerRadius" Value="14" />
+                                        <Setter Property="Padding" Value="14,10" />
+                                        <Setter Property="Background" Value="White" />
+                                        <Setter Property="BorderBrush" Value="#E5EAF2" />
+                                        <Setter Property="BorderThickness" Value="1" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.User}">
+                                                <Setter Property="Background" Value="#2563EB" />
+                                                <Setter Property="BorderThickness" Value="0" />
+                                                <Setter Property="TextElement.Foreground" Value="White" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Tool}">
+                                                <Setter Property="Background" Value="#FEF3C7" />
+                                                <Setter Property="BorderThickness" Value="0" />
+                                                <Setter Property="CornerRadius" Value="10" />
+                                                <Setter Property="Padding" Value="12,6" />
+                                                <Setter Property="TextElement.Foreground" Value="#92400E" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Error}">
+                                                <Setter Property="Background" Value="#FEE2E2" />
+                                                <Setter Property="BorderThickness" Value="0" />
+                                                <Setter Property="CornerRadius" Value="10" />
+                                                <Setter Property="Padding" Value="12,6" />
+                                                <Setter Property="TextElement.Foreground" Value="#991B1B" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Info}">
+                                                <Setter Property="Background" Value="#EEF2FF" />
+                                                <Setter Property="BorderThickness" Value="0" />
+                                                <Setter Property="CornerRadius" Value="10" />
+                                                <Setter Property="Padding" Value="12,6" />
+                                                <Setter Property="TextElement.Foreground" Value="#4338CA" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Border.Style>
+
+                                <Grid>
+                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="14">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Visible" />
+                                                <Style.Triggers>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
+                                                            <Condition Binding="{Binding IsStreaming}" Value="False" />
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </MultiDataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <views:MarkdownView Markdown="{Binding Text, Mode=OneWay}">
+                                        <views:MarkdownView.Style>
+                                            <Style TargetType="views:MarkdownView">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
+                                                            <Condition Binding="{Binding IsStreaming}" Value="False" />
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </MultiDataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </views:MarkdownView.Style>
+                                    </views:MarkdownView>
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <Border Grid.Row="2" Background="White" BorderBrush="#E5EAF2" BorderThickness="0,1,0,0" Padding="18,12">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="#D7DEEA" BorderThickness="1" CornerRadius="12" Padding="12,8">
+                    <Grid>
+                        <TextBox x:Name="InputBox"
+                                 AcceptsReturn="True"
+                                 TextWrapping="Wrap"
+                                 VerticalScrollBarVisibility="Auto"
+                                 MinHeight="44"
+                                 MaxHeight="150"
+                                 Background="Transparent"
+                                 BorderThickness="0"
+                                 Padding="0"
+                                 VerticalContentAlignment="Top"
+                                 Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
+                                 PreviewKeyDown="InputBox_PreviewKeyDown" />
+                        <TextBlock Text="输入消息，Enter 发送，Shift+Enter 换行"
+                                   IsHitTestVisible="False"
+                                   Foreground="#9AA7BC"
+                                   FontSize="13"
+                                   Margin="2,2,0,0"
+                                   VerticalAlignment="Top"
+                                   HorizontalAlignment="Left">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=InputBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                </Border>
+
+                <Button Grid.Column="1"
+                        x:Name="PrimaryButton"
+                        Margin="10,0,0,0"
+                        VerticalAlignment="Bottom"
+                        Style="{StaticResource SendButtonStyle}" />
+            </Grid>
+        </Border>
+
+        <Border Grid.Row="3" Background="#0F172A" Padding="18,7">
+            <TextBlock Text="{Binding StatusText}" Foreground="#CBD5E1" FontSize="12" />
+        </Border>
+    </Grid>
+</Window>

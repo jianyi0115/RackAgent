@@ -1,0 +1,261 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Threading.Tasks;
+using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using RackAgent.Models;
+using RackAgent.Services;
+
+namespace RackAgent.ViewModels;
+
+public partial class SettingsViewModel : ObservableObject
+{
+    private readonly ISettingsStore _settingsStore;
+    private readonly ICredentialStore _credentialStore;
+    private readonly IToolSetRegistry _toolSetRegistry;
+    private readonly IAgentService _agentService;
+    private readonly HashSet<string> _loadedProviderIds = new(StringComparer.OrdinalIgnoreCase);
+
+    public SettingsViewModel(
+        ISettingsStore settingsStore,
+        ICredentialStore credentialStore,
+        IToolSetRegistry toolSetRegistry,
+        IAgentService agentService)
+    {
+        _settingsStore = settingsStore;
+        _credentialStore = credentialStore;
+        _toolSetRegistry = toolSetRegistry;
+        _agentService = agentService;
+    }
+
+    public ObservableCollection<ToolSetItemViewModel> ToolSets { get; } = new();
+
+    public ObservableCollection<ProviderItemViewModel> Providers { get; } = new();
+
+    [ObservableProperty]
+    private ProviderItemViewModel? selectedDefaultProvider;
+
+    [ObservableProperty]
+    private ModelItemViewModel? selectedDefaultModel;
+
+    [ObservableProperty]
+    private string systemPrompt = string.Empty;
+
+    [ObservableProperty]
+    private double temperature;
+
+    [ObservableProperty]
+    private int maxOutputTokens;
+
+    [ObservableProperty]
+    private string statusMessage = string.Empty;
+
+    public event Action<bool>? RequestClose;
+
+    public void Load()
+    {
+        var settings = _settingsStore.Load();
+        SystemPrompt = settings.SystemPrompt;
+        Temperature = settings.Temperature;
+        MaxOutputTokens = settings.MaxOutputTokens;
+        StatusMessage = string.Empty;
+
+        _loadedProviderIds.Clear();
+        Providers.Clear();
+        foreach (var provider in settings.Providers)
+        {
+            _loadedProviderIds.Add(provider.Id);
+            Providers.Add(new ProviderItemViewModel(provider, _credentialStore.HasApiKey(provider.Id)));
+        }
+
+        var defaultReference = settings.DefaultModel;
+        SelectedDefaultProvider = defaultReference is null
+            ? Providers.FirstOrDefault()
+            : Providers.FirstOrDefault(
+                p => string.Equals(p.Id, defaultReference.ProviderId, StringComparison.OrdinalIgnoreCase));
+
+        SelectedDefaultModel = SelectedDefaultProvider is null
+            ? null
+            : defaultReference is null
+                ? SelectedDefaultProvider.Models.FirstOrDefault()
+                : SelectedDefaultProvider.Models.FirstOrDefault(
+                    m => string.Equals(m.ModelName, defaultReference.ModelId, StringComparison.OrdinalIgnoreCase))
+                  ?? SelectedDefaultProvider.Models.FirstOrDefault();
+
+        ToolSets.Clear();
+        foreach (var descriptor in _toolSetRegistry.ToolSets)
+        {
+            ToolSets.Add(new ToolSetItemViewModel(descriptor));
+        }
+    }
+
+    partial void OnSelectedDefaultProviderChanged(ProviderItemViewModel? value)
+    {
+        if (value is null)
+        {
+            SelectedDefaultModel = null;
+            return;
+        }
+
+        if (SelectedDefaultModel is null || !value.Models.Contains(SelectedDefaultModel))
+        {
+            SelectedDefaultModel = value.Models.FirstOrDefault();
+        }
+    }
+
+    [RelayCommand]
+    private void AddProvider()
+    {
+        var provider = new ProviderItemViewModel();
+        provider.AddModel();
+        Providers.Add(provider);
+
+        if (SelectedDefaultProvider is null)
+        {
+            SelectedDefaultProvider = provider;
+        }
+    }
+
+    [RelayCommand]
+    private void RemoveProvider(ProviderItemViewModel? provider)
+    {
+        if (provider is null)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(SelectedDefaultProvider, provider))
+        {
+            SelectedDefaultProvider = null;
+        }
+
+        Providers.Remove(provider);
+    }
+
+    [RelayCommand]
+    private void ClearApiKey(ProviderItemViewModel? provider)
+    {
+        if (provider is null)
+        {
+            return;
+        }
+
+        _credentialStore.ClearApiKey(provider.Id);
+        provider.HasExistingKey = false;
+        provider.ApiKey = string.Empty;
+        StatusMessage = $"已清除「{provider.Name}」的已保存密钥。";
+    }
+
+    [RelayCommand]
+    private async Task SaveAsync()
+    {
+        StatusMessage = string.Empty;
+
+        if (Providers.Count == 0)
+        {
+            StatusMessage = "请至少添加一个模型提供商。";
+            return;
+        }
+
+        var providerIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var provider in Providers)
+        {
+            if (string.IsNullOrWhiteSpace(provider.Name))
+            {
+                StatusMessage = "提供商名称不能为空。";
+                return;
+            }
+
+            if (!Uri.TryCreate(provider.BaseUrl.Trim(), UriKind.Absolute, out _))
+            {
+                StatusMessage = $"提供商「{provider.Name}」的 Base URL 不是有效的地址。";
+                return;
+            }
+
+            var models = provider.Models
+                .Where(model => !string.IsNullOrWhiteSpace(model.ModelName))
+                .Select(model => model.ModelName.Trim())
+                .ToList();
+
+            if (models.Count == 0)
+            {
+                StatusMessage = $"提供商「{provider.Name}」至少需要一个模型。";
+                return;
+            }
+
+            if (models.Distinct(StringComparer.OrdinalIgnoreCase).Count() != models.Count)
+            {
+                StatusMessage = $"提供商「{provider.Name}」的模型名称存在重复。";
+                return;
+            }
+
+            providerIds.Add(provider.Id);
+        }
+
+        if (SelectedDefaultProvider is null || SelectedDefaultModel is null ||
+            string.IsNullOrWhiteSpace(SelectedDefaultModel.ModelName) ||
+            !SelectedDefaultProvider.Models.Contains(SelectedDefaultModel))
+        {
+            StatusMessage = "请选择默认模型。";
+            return;
+        }
+
+        if (MaxOutputTokens <= 0)
+        {
+            StatusMessage = "最大输出 token 必须大于 0。";
+            return;
+        }
+
+        foreach (var provider in Providers)
+        {
+            if (!string.IsNullOrWhiteSpace(provider.ApiKey))
+            {
+                _credentialStore.SetApiKey(provider.Id, provider.ApiKey.Trim());
+                provider.HasExistingKey = true;
+                provider.ApiKey = string.Empty;
+            }
+        }
+
+        foreach (var removedId in _loadedProviderIds.Where(id => !providerIds.Contains(id)).ToList())
+        {
+            _credentialStore.ClearApiKey(removedId);
+        }
+
+        var settings = new AppSettings
+        {
+            DefaultModel = new ModelReference
+            {
+                ProviderId = SelectedDefaultProvider.Id,
+                ModelId = SelectedDefaultModel.ModelName.Trim(),
+            },
+            Providers = Providers.Select(provider => provider.ToConfig()).ToList(),
+            SystemPrompt = SystemPrompt,
+            Temperature = (float)Temperature,
+            MaxOutputTokens = MaxOutputTokens,
+            ToolSets = ToolSets
+                .Select(item => new ToolSetConfig
+                {
+                    Id = item.Id,
+                    Enabled = item.Enabled,
+                    RequireConfirmation = item.RequireConfirmation,
+                })
+                .ToList(),
+        };
+
+        _settingsStore.Save(settings);
+
+        foreach (var item in ToolSets)
+        {
+            _toolSetRegistry.SetEnabled(item.Id, item.Enabled);
+            _toolSetRegistry.SetRequireConfirmation(item.Id, item.RequireConfirmation);
+        }
+
+        await _agentService.ApplySettingsAsync(settings);
+        RequestClose?.Invoke(true);
+    }
+
+    [RelayCommand]
+    private void Cancel() => RequestClose?.Invoke(false);
+}
