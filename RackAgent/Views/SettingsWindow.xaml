@@ -201,12 +201,19 @@
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <TextBox Grid.Column="0" Margin="0,0,8,0"
                                                          Style="{StaticResource CardInputStyle}"
                                                          FontWeight="SemiBold"
                                                          Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}" />
-                                                <Button Grid.Column="1" Content="删除提供商"
+                                                <ComboBox Grid.Column="1" Width="170" Margin="0,0,8,0" Padding="6"
+                                                          VerticalAlignment="Top"
+                                                          ItemsSource="{Binding KindOptions}"
+                                                          DisplayMemberPath="Label"
+                                                          SelectedValuePath="Value"
+                                                          SelectedValue="{Binding Kind, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                                                <Button Grid.Column="2" Content="删除提供商"
                                                         Style="{StaticResource CardButtonStyle}"
                                                         VerticalAlignment="Top"
                                                         Command="{Binding DataContext.RemoveProviderCommand, RelativeSource={RelativeSource AncestorType=Window}}"
@@ -216,18 +223,26 @@
                                             <TextBlock Text="Base URL" Style="{StaticResource CardRackelStyle}" />
                                             <TextBox Style="{StaticResource CardInputStyle}"
                                                      Text="{Binding BaseUrl, UpdateSourceTrigger=PropertyChanged}" />
+                                            <TextBlock Text="{Binding BaseUrlHint}"
+                                                       FontSize="11" Foreground="#94A3B8"
+                                                       TextWrapping="Wrap" Margin="0,-4,0,12" />
 
                                             <TextBlock Text="API Key" Style="{StaticResource CardRackelStyle}" />
                                             <Grid>
                                                 <Grid.ColumnDefinitions>
                                                     <ColumnDefinition Width="*" />
                                                     <ColumnDefinition Width="Auto" />
+                                                    <ColumnDefinition Width="Auto" />
                                                 </Grid.ColumnDefinitions>
                                                 <PasswordBox Grid.Column="0" Padding="6" Margin="0,0,8,0"
                                                              BorderBrush="#CBD5E1" BorderThickness="1"
                                                              Tag="{Binding}"
                                                              PasswordChanged="ProviderApiKey_PasswordChanged" />
-                                                <Button Grid.Column="1" Content="清除"
+                                                <Button Grid.Column="1" Content="获取模型" Margin="0,0,8,0"
+                                                        Style="{StaticResource CardButtonStyle}"
+                                                        Command="{Binding DataContext.FetchModelsCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                        CommandParameter="{Binding}" />
+                                                <Button Grid.Column="2" Content="清除"
                                                         Style="{StaticResource CardButtonStyle}"
                                                         Command="{Binding DataContext.ClearApiKeyCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                                         CommandParameter="{Binding}" />
@@ -244,7 +259,8 @@
                                                     </Style>
                                                 </TextBlock.Style>
                                             </TextBlock>
-                                            <TextBlock Text="留空表示不修改。" Foreground="#94A3B8" FontSize="12" Margin="0,2,0,10" />
+                                            <TextBlock Text="留空表示不修改。" Foreground="#94A3B8" FontSize="12"
+                                                       TextWrapping="Wrap" Margin="0,2,0,10" />
 
                                             <TextBlock Text="模型" Style="{StaticResource CardRackelStyle}" />
                                             <ItemsControl ItemsSource="{Binding Models}">

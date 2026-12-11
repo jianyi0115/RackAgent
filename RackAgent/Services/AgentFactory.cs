@@ -1,20 +1,21 @@
-using System.ClientModel;
 using RackAgent.Models;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
-using OpenAI;
 
 namespace RackAgent.Services;
 
 public sealed class AgentFactory : IAgentFactory
 {
-    private readonly ICredentialStore _credentials;
+    private readonly IEnumerable<IChatClientFactory> _chatClientFactories;
     private readonly IToolSetRegistry _toolRegistry;
     private readonly IToolConfirmationService _confirmation;
 
-    public AgentFactory(ICredentialStore credentials, IToolSetRegistry toolRegistry, IToolConfirmationService confirmation)
+    public AgentFactory(
+        IEnumerable<IChatClientFactory> chatClientFactories,
+        IToolSetRegistry toolRegistry,
+        IToolConfirmationService confirmation)
     {
-        _credentials = credentials;
+        _chatClientFactories = chatClientFactories;
         _toolRegistry = toolRegistry;
         _confirmation = confirmation;
     }
@@ -43,23 +44,10 @@ public sealed class AgentFactory : IAgentFactory
             throw new InvalidOperationException("默认模型不存在，请在设置中重新选择默认模型。");
         }
 
-        var apiKey = _credentials.GetApiKey(provider.Id);
-        if (string.IsNullOrWhiteSpace(apiKey))
-        {
-            throw new InvalidOperationException($"提供商「{provider.Name}」尚未配置 API Key，请在设置中填写。");
-        }
+        var factory = _chatClientFactories.FirstOrDefault(f => f.Kind == provider.KindValue)
+            ?? throw new InvalidOperationException($"不支持的提供商类型：「{provider.Kind}」。");
 
-        if (string.IsNullOrWhiteSpace(provider.BaseUrl) ||
-            !Uri.TryCreate(provider.BaseUrl, UriKind.Absolute, out var endpoint))
-        {
-            throw new InvalidOperationException("BaseUrl 无效，请输入完整的接口地址（例如 https://api.openai.com/v1）。");
-        }
-
-        IChatClient chatClient = new OpenAIClient(
-                new ApiKeyCredential(apiKey),
-                new OpenAIClientOptions { Endpoint = endpoint })
-            .GetChatClient(model.Id)
-            .AsIChatClient();
+        var chatClient = await factory.CreateAsync(provider, model, cancellationToken);
 
         var tools = new List<AITool>();
         foreach (var set in _toolRegistry.ToolSets)

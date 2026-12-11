@@ -47,6 +47,9 @@ public partial class App : Application
         builder.Services.AddSingleton<IToolSetLoader, ToolSetLoader>();
         builder.Services.AddSingleton<IToolSetRegistry, ToolSetRegistry>();
         builder.Services.AddSingleton<IToolConfirmationService, ToolConfirmationService>();
+        builder.Services.AddSingleton<IModelCatalogService, ModelCatalogService>();
+        builder.Services.AddSingleton<IChatClientFactory, OpenAICompatibleChatClientFactory>();
+        builder.Services.AddSingleton<IChatClientFactory, OpenAIResponsesChatClientFactory>();
         builder.Services.AddSingleton<IAgentFactory, AgentFactory>();
         builder.Services.AddSingleton<IAgentService, AgentService>();
         builder.Services.AddSingleton<IDialogService, DialogService>();

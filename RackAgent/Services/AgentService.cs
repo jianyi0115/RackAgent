@@ -14,6 +14,7 @@ public sealed class AgentService : IAgentService
     private AIAgent? _agent;
     private AgentSession? _session;
     private AppSettings _settings = new();
+    private ChatOptions _runOptions = new();
     private bool _isRunning;
     private string? _lastError;
     private string? _lastSessionJson;
@@ -66,6 +67,14 @@ public sealed class AgentService : IAgentService
         }
 
         _settings = settings.Clone();
+        _runOptions = ModelCapabilities.Build(
+            new ChatOptions
+            {
+                Temperature = _settings.Temperature,
+                MaxOutputTokens = _settings.MaxOutputTokens,
+            },
+            ResolveSelectedModel(_settings));
+
         try
         {
             var (agent, session) = await _factory.CreateAsync(_settings, cancellationToken);
@@ -177,11 +186,7 @@ public sealed class AgentService : IAgentService
         _isRunning = true;
         RaiseChanged();
 
-        var runOptions = new ChatClientAgentRunOptions(new ChatOptions
-        {
-            Temperature = _settings.Temperature,
-            MaxOutputTokens = _settings.MaxOutputTokens,
-        });
+        var runOptions = new ChatClientAgentRunOptions(_runOptions.Clone());
 
         try
         {
@@ -227,5 +232,19 @@ public sealed class AgentService : IAgentService
     private void RaiseChanged()
     {
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static ModelConfig? ResolveSelectedModel(AppSettings settings)
+    {
+        var reference = settings.DefaultModel;
+        if (reference is null || reference.IsEmpty)
+        {
+            return null;
+        }
+
+        var provider = settings.Providers.FirstOrDefault(
+            p => string.Equals(p.Id, reference.ProviderId, StringComparison.OrdinalIgnoreCase));
+        return provider?.Models.FirstOrDefault(
+            m => string.Equals(m.Id, reference.ModelId, StringComparison.OrdinalIgnoreCase));
     }
 }
