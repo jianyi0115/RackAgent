@@ -44,6 +44,24 @@ public sealed class AgentService : IAgentService
         }
     }
 
+    public string? CurrentProviderId
+    {
+        get
+        {
+            var reference = _settings.DefaultModel;
+            return reference is null || reference.IsEmpty ? null : reference.ProviderId;
+        }
+    }
+
+    public string? CurrentModelId
+    {
+        get
+        {
+            var reference = _settings.DefaultModel;
+            return reference is null || reference.IsEmpty ? null : reference.ModelId;
+        }
+    }
+
     public bool IsAgentReady => _agent != null && _session != null;
 
     public bool IsRunning => _isRunning;
@@ -169,6 +187,13 @@ public sealed class AgentService : IAgentService
         }
 
         RaiseChanged();
+    }
+
+    public Task SwitchConversationAsync(string? sessionJson, CancellationToken cancellationToken = default)
+    {
+        return string.IsNullOrWhiteSpace(sessionJson)
+            ? ResetSessionAsync(cancellationToken)
+            : RestoreSessionAsync(sessionJson, cancellationToken);
     }
 
     public async Task SendAsync(string input, IProgress<AgentStreamEvent> progress, CancellationToken cancellationToken)

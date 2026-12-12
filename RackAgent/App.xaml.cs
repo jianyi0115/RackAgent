@@ -42,6 +42,7 @@ public partial class App : Application
 
         builder.Services.AddSingleton<ISettingsStore, SettingsStore>();
         builder.Services.AddSingleton<IConversationStore, ConversationStore>();
+        builder.Services.AddSingleton<IUiStateStore, UiStateStore>();
         builder.Services.AddSingleton<ICredentialStore, DpapiCredentialStore>();
         builder.Services.AddSingleton<IToolSetCatalog, ToolSetCatalog>();
         builder.Services.AddSingleton<IToolSetLoader, ToolSetLoader>();

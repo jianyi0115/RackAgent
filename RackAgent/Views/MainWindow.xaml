@@ -7,7 +7,7 @@
         Height="760"
         Width="1000"
         MinHeight="520"
-        MinWidth="720"
+        MinWidth="860"
         Background="#F5F7FB"
         SnapsToDevicePixels="True">
     <Window.Resources>
@@ -64,217 +64,534 @@
                 </DataTrigger>
             </Style.Triggers>
         </Style>
+
+        <!-- 收起侧栏时，标题栏里才会出现的「新对话」按钮 -->
+        <Style x:Key="CollapsedNewConversationButtonStyle" TargetType="Button" BasedOn="{StaticResource HeaderButtonStyle}">
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 侧栏顶部「＋ 新对话」；回收站视图打开时隐藏 -->
+        <Style x:Key="SidebarNewConversationButtonStyle" TargetType="Button" BasedOn="{StaticResource RoundedButtonBase}">
+            <Setter Property="Background" Value="#2563EB" />
+            <Setter Property="Padding" Value="0,9" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Content" Value="＋ 新对话" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsTrashOpen}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 回收站视图顶部「返回会话列表」 -->
+        <Style x:Key="SidebarBackButtonStyle" TargetType="Button" BasedOn="{StaticResource HeaderButtonStyle}">
+            <Setter Property="Padding" Value="0,8" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Content" Value="← 返回会话列表" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Visibility" Value="Collapsed" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsTrashOpen}" Value="True">
+                    <Setter Property="Visibility" Value="Visible" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <!-- 侧栏底部「回收站 (N)」入口；回收站视图内隐藏 -->
+        <Style x:Key="SidebarFooterButtonStyle" TargetType="Button" BasedOn="{StaticResource HeaderButtonStyle}">
+            <Setter Property="Padding" Value="0,7" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsTrashOpen}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+
+        <Style x:Key="TrashActionButtonStyle" TargetType="Button" BasedOn="{StaticResource RoundedButtonBase}">
+            <Setter Property="Background" Value="#E9EEF7" />
+            <Setter Property="Foreground" Value="#334155" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+
+        <Style x:Key="TrashDangerButtonStyle" TargetType="Button" BasedOn="{StaticResource RoundedButtonBase}">
+            <Setter Property="Background" Value="#FEE2E2" />
+            <Setter Property="Foreground" Value="#B91C1C" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="FontSize" Value="11" />
+        </Style>
+
+        <!-- 会话项：选中时浅蓝底 + 左侧 3px 蓝条 -->
+        <Style x:Key="ConversationListItemStyle" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Grid Margin="8,2" Background="Transparent">
+                            <Border x:Name="ItemBackground" Background="Transparent" CornerRadius="8" />
+                            <Border x:Name="SelectionBar"
+                                    Width="3"
+                                    CornerRadius="1.5"
+                                    Background="#2563EB"
+                                    HorizontalAlignment="Left"
+                                    Margin="0,7"
+                                    Visibility="Collapsed" />
+                            <ContentPresenter Margin="12,8,10,8" />
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="ItemBackground" Property="Background" Value="#EEF2F7" />
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="ItemBackground" Property="Background" Value="#E8F0FE" />
+                                <Setter TargetName="SelectionBar" Property="Visibility" Value="Visible" />
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.6" />
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- 会话列表：生成中（IsBusy）禁用；回收站视图打开时隐藏 -->
+        <Style x:Key="ConversationListStyle" TargetType="ListBox">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0,2" />
+            <Setter Property="SelectionMode" Value="Single" />
+            <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+            <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="ItemContainerStyle" Value="{StaticResource ConversationListItemStyle}" />
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsBusy}" Value="True">
+                    <Setter Property="IsEnabled" Value="False" />
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsTrashOpen}" Value="True">
+                    <Setter Property="Visibility" Value="Collapsed" />
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
     </Window.Resources>
 
     <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-        </Grid.RowDefinitions>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
 
-        <Border Grid.Row="0" Background="White" BorderBrush="#E5EAF2" BorderThickness="0,0,0,1" Padding="22,14">
+        <!-- ===================== 左侧会话侧栏 ===================== -->
+        <Border Grid.Column="0"
+                Width="240"
+                Background="#F8FAFC"
+                BorderBrush="#E5EAF2"
+                BorderThickness="0,0,1,0">
+            <Border.Style>
+                <Style TargetType="Border">
+                    <Setter Property="Visibility" Value="Visible" />
+                    <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsSidebarCollapsed}" Value="True">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                        </DataTrigger>
+                    </Style.Triggers>
+                </Style>
+            </Border.Style>
+
             <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-                <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="30" Height="30" CornerRadius="8" Background="#2563EB" Margin="0,0,10,0">
-                        <TextBlock Text="G" Foreground="White" FontWeight="Bold" FontSize="16"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                    </Border>
-                    <TextBlock Text="RackAgent" FontSize="18" FontWeight="SemiBold" Foreground="#0F172A" VerticalAlignment="Center" />
-                    <Border Background="#EEF2FF" CornerRadius="8" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding ToolCountText}" FontSize="11" Foreground="#4338CA" />
-                    </Border>
-                </StackPanel>
-                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <TextBlock Text="{Binding ModelText}" Foreground="#64748B" FontSize="12" Margin="0,0,14,0" VerticalAlignment="Center" />
-                    <Button Content="新对话" Command="{Binding NewConversationCommand}" Style="{StaticResource HeaderButtonStyle}" Margin="0,0,8,0" />
-                    <Button Content="设置" Command="{Binding OpenSettingsCommand}" Style="{StaticResource PrimarySmallButtonStyle}" />
-                </StackPanel>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+
+                <!-- 侧栏顶部：新建 / 返回会话列表（两者按 IsTrashOpen 互斥显示） -->
+                <Grid Grid.Row="0" Margin="12,14,12,6">
+                    <Button Style="{StaticResource SidebarNewConversationButtonStyle}"
+                            Command="{Binding NewConversationCommand}" />
+                    <Button Style="{StaticResource SidebarBackButtonStyle}"
+                            Command="{Binding CloseTrashCommand}" />
+                </Grid>
+
+                <!-- 侧栏中部：会话列表 / 回收站列表 -->
+                <Grid Grid.Row="1">
+                    <ListBox Style="{StaticResource ConversationListStyle}"
+                             ItemsSource="{Binding Conversations}"
+                             SelectedItem="{Binding SelectedConversation, Mode=TwoWay}">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ContextMenu>
+                                        <ContextMenu DataContext="{Binding PlacementTarget.DataContext, RelativeSource={RelativeSource Self}}">
+                                            <MenuItem Header="重命名" Click="RenameConversation_Click" />
+                                            <MenuItem Header="删除" Foreground="#DC2626" Click="DeleteConversation_Click" />
+                                        </ContextMenu>
+                                    </Grid.ContextMenu>
+                                    <StackPanel>
+                                        <TextBlock Text="{Binding Title}"
+                                                   FontSize="13"
+                                                   Foreground="#0F172A"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding TimeText}"
+                                                   FontSize="11"
+                                                   Foreground="#94A3B8"
+                                                   Margin="0,2,0,0" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <Grid>
+                        <Grid.Style>
+                            <Style TargetType="Grid">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsTrashOpen}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Grid.Style>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <TextBlock Grid.Row="0"
+                                   Text="回收站"
+                                   FontSize="12"
+                                   FontWeight="SemiBold"
+                                   Foreground="#334155"
+                                   Margin="16,4,16,6" />
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="0,0,0,8">
+                            <ItemsControl ItemsSource="{Binding TrashConversations}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Border Background="White"
+                                                BorderBrush="#E5EAF2"
+                                                BorderThickness="1"
+                                                CornerRadius="8"
+                                                Padding="10,8"
+                                                Margin="8,3">
+                                            <StackPanel>
+                                                <TextBlock Text="{Binding Title}"
+                                                           FontSize="13"
+                                                           Foreground="#0F172A"
+                                                           TextTrimming="CharacterEllipsis" />
+                                                <TextBlock Text="{Binding TimeText}"
+                                                           FontSize="11"
+                                                           Foreground="#94A3B8"
+                                                           Margin="0,2,0,0" />
+                                                <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                                                    <Button Content="恢复"
+                                                            Style="{StaticResource TrashActionButtonStyle}"
+                                                            Command="{Binding DataContext.RestoreConversationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}" />
+                                                    <Button Content="永久删除"
+                                                            Style="{StaticResource TrashDangerButtonStyle}"
+                                                            Margin="6,0,0,0"
+                                                            Command="{Binding DataContext.PurgeConversationCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                            CommandParameter="{Binding}" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Grid>
+
+                <!-- 侧栏底部：回收站入口 / 自动清理提示 -->
+                <Grid Grid.Row="2" Margin="12,6,12,12">
+                    <Button Style="{StaticResource SidebarFooterButtonStyle}"
+                            Command="{Binding OpenTrashCommand}">
+                        <TextBlock FontSize="12">
+                            <Run Text="回收站 (" /><Run Text="{Binding TrashConversations.Count, Mode=OneWay}"
+                                                       FontWeight="SemiBold" /><Run Text=")" />
+                        </TextBlock>
+                    </Button>
+                    <TextBlock Text="30 天后自动清理"
+                               FontSize="11"
+                               Foreground="#94A3B8"
+                               HorizontalAlignment="Center"
+                               VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding IsTrashOpen}" Value="True">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
             </Grid>
         </Border>
 
-        <ScrollViewer x:Name="MessagesScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="18,14">
-            <ItemsControl ItemsSource="{Binding Messages}">
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate DataType="{x:Type vm:ChatMessageViewModel}">
-                        <StackPanel x:Name="Root" Margin="0,6">
-                            <StackPanel.Style>
-                                <Style TargetType="StackPanel">
-                                    <Setter Property="HorizontalAlignment" Value="Left" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.User}">
-                                            <Setter Property="HorizontalAlignment" Value="Right" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Tool}">
-                                            <Setter Property="HorizontalAlignment" Value="Center" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Error}">
-                                            <Setter Property="HorizontalAlignment" Value="Center" />
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Info}">
-                                            <Setter Property="HorizontalAlignment" Value="Center" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </StackPanel.Style>
+        <!-- ===================== 右侧主区域（结构保持不变） ===================== -->
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
 
-                            <StackPanel Orientation="Horizontal" Margin="4,0,4,4">
+            <Border Grid.Row="0" Background="White" BorderBrush="#E5EAF2" BorderThickness="0,0,0,1" Padding="18,14">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Button Grid.Column="0"
+                            Content="☰"
+                            Command="{Binding ToggleSidebarCommand}"
+                            Style="{StaticResource HeaderButtonStyle}"
+                            Width="34"
+                            Height="34"
+                            Padding="0"
+                            FontSize="15"
+                            Margin="0,0,12,0"
+                            VerticalAlignment="Center"
+                            ToolTip="展开 / 收起会话侧栏" />
+
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="30" Height="30" CornerRadius="8" Background="#2563EB" Margin="0,0,10,0">
+                            <TextBlock Text="G" Foreground="White" FontWeight="Bold" FontSize="16"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Border>
+                        <TextBlock Text="RackAgent" FontSize="18" FontWeight="SemiBold" Foreground="#0F172A" VerticalAlignment="Center" />
+                        <Border Background="#EEF2FF" CornerRadius="8" Padding="8,3" Margin="12,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding ToolCountText}" FontSize="11" Foreground="#4338CA" />
+                        </Border>
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ModelText}" Foreground="#64748B" FontSize="12" Margin="0,0,14,0" VerticalAlignment="Center" />
+                        <Button Content="新对话"
+                                Command="{Binding NewConversationCommand}"
+                                Style="{StaticResource CollapsedNewConversationButtonStyle}"
+                                Margin="0,0,8,0" />
+                        <Button Content="设置" Command="{Binding OpenSettingsCommand}" Style="{StaticResource PrimarySmallButtonStyle}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <ScrollViewer x:Name="MessagesScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="18,14">
+                <ItemsControl ItemsSource="{Binding Messages}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate DataType="{x:Type vm:ChatMessageViewModel}">
+                            <StackPanel x:Name="Root" Margin="0,6">
                                 <StackPanel.Style>
                                     <Style TargetType="StackPanel">
-                                        <Setter Property="Visibility" Value="Collapsed" />
                                         <Setter Property="HorizontalAlignment" Value="Left" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding IsChatBubble}" Value="True">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                            </DataTrigger>
                                             <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.User}">
                                                 <Setter Property="HorizontalAlignment" Value="Right" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Tool}">
+                                                <Setter Property="HorizontalAlignment" Value="Center" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Error}">
+                                                <Setter Property="HorizontalAlignment" Value="Center" />
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Info}">
+                                                <Setter Property="HorizontalAlignment" Value="Center" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
                                 </StackPanel.Style>
-                                <TextBlock Text="{Binding Sender}" FontSize="11" Foreground="#64748B" FontWeight="SemiBold" />
-                                <TextBlock Text=" · " FontSize="11" Foreground="#94A3B8" />
-                                <TextBlock Text="{Binding TimeText}" FontSize="11" Foreground="#94A3B8" />
-                            </StackPanel>
 
-                            <Border MaxWidth="680">
-                                <Border.Style>
-                                    <Style TargetType="Border">
-                                        <Setter Property="CornerRadius" Value="14" />
-                                        <Setter Property="Padding" Value="14,10" />
-                                        <Setter Property="Background" Value="White" />
-                                        <Setter Property="BorderBrush" Value="#E5EAF2" />
-                                        <Setter Property="BorderThickness" Value="1" />
+                                <StackPanel Orientation="Horizontal" Margin="4,0,4,4">
+                                    <StackPanel.Style>
+                                        <Style TargetType="StackPanel">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                            <Setter Property="HorizontalAlignment" Value="Left" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding IsChatBubble}" Value="True">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.User}">
+                                                    <Setter Property="HorizontalAlignment" Value="Right" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </StackPanel.Style>
+                                    <TextBlock Text="{Binding Sender}" FontSize="11" Foreground="#64748B" FontWeight="SemiBold" />
+                                    <TextBlock Text=" · " FontSize="11" Foreground="#94A3B8" />
+                                    <TextBlock Text="{Binding TimeText}" FontSize="11" Foreground="#94A3B8" />
+                                </StackPanel>
+
+                                <Border MaxWidth="680">
+                                    <Border.Style>
+                                        <Style TargetType="Border">
+                                            <Setter Property="CornerRadius" Value="14" />
+                                            <Setter Property="Padding" Value="14,10" />
+                                            <Setter Property="Background" Value="White" />
+                                            <Setter Property="BorderBrush" Value="#E5EAF2" />
+                                            <Setter Property="BorderThickness" Value="1" />
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.User}">
+                                                    <Setter Property="Background" Value="#2563EB" />
+                                                    <Setter Property="BorderThickness" Value="0" />
+                                                    <Setter Property="TextElement.Foreground" Value="White" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Tool}">
+                                                    <Setter Property="Background" Value="#FEF3C7" />
+                                                    <Setter Property="BorderThickness" Value="0" />
+                                                    <Setter Property="CornerRadius" Value="10" />
+                                                    <Setter Property="Padding" Value="12,6" />
+                                                    <Setter Property="TextElement.Foreground" Value="#92400E" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Error}">
+                                                    <Setter Property="Background" Value="#FEE2E2" />
+                                                    <Setter Property="BorderThickness" Value="0" />
+                                                    <Setter Property="CornerRadius" Value="10" />
+                                                    <Setter Property="Padding" Value="12,6" />
+                                                    <Setter Property="TextElement.Foreground" Value="#991B1B" />
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Info}">
+                                                    <Setter Property="Background" Value="#EEF2FF" />
+                                                    <Setter Property="BorderThickness" Value="0" />
+                                                    <Setter Property="CornerRadius" Value="10" />
+                                                    <Setter Property="Padding" Value="12,6" />
+                                                    <Setter Property="TextElement.Foreground" Value="#4338CA" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Border.Style>
+
+                                    <Grid>
+                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="14">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
+                                                                <Condition Binding="{Binding IsStreaming}" Value="False" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+                                        <views:MarkdownView Markdown="{Binding Text, Mode=OneWay}">
+                                            <views:MarkdownView.Style>
+                                                <Style TargetType="views:MarkdownView">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
+                                                                <Condition Binding="{Binding IsStreaming}" Value="False" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </views:MarkdownView.Style>
+                                        </views:MarkdownView>
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+
+            <!-- 新建会话后消息区为空（视图模型不再插入欢迎语），由 XAML 提供空态 -->
+            <TextBlock Grid.Row="1"
+                       Text="输入消息，开始新的对话"
+                       IsHitTestVisible="False"
+                       FontSize="13"
+                       Foreground="#94A3B8"
+                       HorizontalAlignment="Center"
+                       VerticalAlignment="Center">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding Messages.Count}" Value="0">
+                                <Setter Property="Visibility" Value="Visible" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
+
+            <Border Grid.Row="2" Background="White" BorderBrush="#E5EAF2" BorderThickness="0,1,0,0" Padding="18,12">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="#D7DEEA" BorderThickness="1" CornerRadius="12" Padding="12,8">
+                        <Grid>
+                            <TextBox x:Name="InputBox"
+                                     AcceptsReturn="True"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto"
+                                     MinHeight="44"
+                                     MaxHeight="150"
+                                     Background="Transparent"
+                                     BorderThickness="0"
+                                     Padding="0"
+                                     VerticalContentAlignment="Top"
+                                     Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
+                                     PreviewKeyDown="InputBox_PreviewKeyDown" />
+                            <TextBlock Text="输入消息，Enter 发送，Shift+Enter 换行"
+                                       IsHitTestVisible="False"
+                                       Foreground="#9AA7BC"
+                                       FontSize="13"
+                                       Margin="2,2,0,0"
+                                       VerticalAlignment="Top"
+                                       HorizontalAlignment="Left">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Visibility" Value="Collapsed" />
                                         <Style.Triggers>
-                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.User}">
-                                                <Setter Property="Background" Value="#2563EB" />
-                                                <Setter Property="BorderThickness" Value="0" />
-                                                <Setter Property="TextElement.Foreground" Value="White" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Tool}">
-                                                <Setter Property="Background" Value="#FEF3C7" />
-                                                <Setter Property="BorderThickness" Value="0" />
-                                                <Setter Property="CornerRadius" Value="10" />
-                                                <Setter Property="Padding" Value="12,6" />
-                                                <Setter Property="TextElement.Foreground" Value="#92400E" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Error}">
-                                                <Setter Property="Background" Value="#FEE2E2" />
-                                                <Setter Property="BorderThickness" Value="0" />
-                                                <Setter Property="CornerRadius" Value="10" />
-                                                <Setter Property="Padding" Value="12,6" />
-                                                <Setter Property="TextElement.Foreground" Value="#991B1B" />
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Info}">
-                                                <Setter Property="Background" Value="#EEF2FF" />
-                                                <Setter Property="BorderThickness" Value="0" />
-                                                <Setter Property="CornerRadius" Value="10" />
-                                                <Setter Property="Padding" Value="12,6" />
-                                                <Setter Property="TextElement.Foreground" Value="#4338CA" />
+                                            <DataTrigger Binding="{Binding Text, ElementName=InputBox}" Value="">
+                                                <Setter Property="Visibility" Value="Visible" />
                                             </DataTrigger>
                                         </Style.Triggers>
                                     </Style>
-                                </Border.Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </Grid>
+                    </Border>
 
-                                <Grid>
-                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="14">
-                                        <TextBlock.Style>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Visibility" Value="Visible" />
-                                                <Style.Triggers>
-                                                    <MultiDataTrigger>
-                                                        <MultiDataTrigger.Conditions>
-                                                            <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
-                                                            <Condition Binding="{Binding IsStreaming}" Value="False" />
-                                                        </MultiDataTrigger.Conditions>
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                    </MultiDataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </TextBlock.Style>
-                                    </TextBlock>
-                                    <views:MarkdownView Markdown="{Binding Text, Mode=OneWay}">
-                                        <views:MarkdownView.Style>
-                                            <Style TargetType="views:MarkdownView">
-                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                <Style.Triggers>
-                                                    <MultiDataTrigger>
-                                                        <MultiDataTrigger.Conditions>
-                                                            <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
-                                                            <Condition Binding="{Binding IsStreaming}" Value="False" />
-                                                        </MultiDataTrigger.Conditions>
-                                                        <Setter Property="Visibility" Value="Visible" />
-                                                    </MultiDataTrigger>
-                                                </Style.Triggers>
-                                            </Style>
-                                        </views:MarkdownView.Style>
-                                    </views:MarkdownView>
-                                </Grid>
-                            </Border>
-                        </StackPanel>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-        </ScrollViewer>
+                    <Button Grid.Column="1"
+                            x:Name="PrimaryButton"
+                            Margin="10,0,0,0"
+                            VerticalAlignment="Bottom"
+                            Style="{StaticResource SendButtonStyle}" />
+                </Grid>
+            </Border>
 
-        <Border Grid.Row="2" Background="White" BorderBrush="#E5EAF2" BorderThickness="0,1,0,0" Padding="18,12">
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
-
-                <Border Grid.Column="0" Background="#F8FAFC" BorderBrush="#D7DEEA" BorderThickness="1" CornerRadius="12" Padding="12,8">
-                    <Grid>
-                        <TextBox x:Name="InputBox"
-                                 AcceptsReturn="True"
-                                 TextWrapping="Wrap"
-                                 VerticalScrollBarVisibility="Auto"
-                                 MinHeight="44"
-                                 MaxHeight="150"
-                                 Background="Transparent"
-                                 BorderThickness="0"
-                                 Padding="0"
-                                 VerticalContentAlignment="Top"
-                                 Text="{Binding InputText, UpdateSourceTrigger=PropertyChanged}"
-                                 PreviewKeyDown="InputBox_PreviewKeyDown" />
-                        <TextBlock Text="输入消息，Enter 发送，Shift+Enter 换行"
-                                   IsHitTestVisible="False"
-                                   Foreground="#9AA7BC"
-                                   FontSize="13"
-                                   Margin="2,2,0,0"
-                                   VerticalAlignment="Top"
-                                   HorizontalAlignment="Left">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock">
-                                    <Setter Property="Visibility" Value="Collapsed" />
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding Text, ElementName=InputBox}" Value="">
-                                            <Setter Property="Visibility" Value="Visible" />
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                    </Grid>
-                </Border>
-
-                <Button Grid.Column="1"
-                        x:Name="PrimaryButton"
-                        Margin="10,0,0,0"
-                        VerticalAlignment="Bottom"
-                        Style="{StaticResource SendButtonStyle}" />
-            </Grid>
-        </Border>
-
-        <Border Grid.Row="3" Background="#0F172A" Padding="18,7">
-            <TextBlock Text="{Binding StatusText}" Foreground="#CBD5E1" FontSize="12" />
-        </Border>
+            <Border Grid.Row="3" Background="#0F172A" Padding="18,7">
+                <TextBlock Text="{Binding StatusText}" Foreground="#CBD5E1" FontSize="12" />
+            </Border>
+        </Grid>
     </Grid>
 </Window>
