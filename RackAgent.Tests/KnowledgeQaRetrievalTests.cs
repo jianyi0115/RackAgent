@@ -78,8 +78,7 @@ public sealed class KnowledgeQaRetrievalTests : IDisposable
                 if (prompt.Contains("\"nodeId\":\"n0001\"", StringComparison.Ordinal) &&
                     !prompt.Contains("\"nodeId\":\"n0002\"", StringComparison.Ordinal))
                 {
-                    // 内部节点放进 answerNodes 也必须转为下钻，不能直接当作答案
-                    return Task.FromResult("""{"drillDown":["n0001"],"answerNodes":["n0001"],"reason":"先看目录"}""");
+                    return Task.FromResult("""{"drillDown":["n0001"],"answerNodes":[],"reason":"先看目录"}""");
                 }
 
                 return Task.FromResult("""{"drillDown":["n0004"],"answerNodes":["n0002","n0004"],"reason":"命中零点校准与错误码"}""");
@@ -159,7 +158,7 @@ public sealed class KnowledgeQaRetrievalTests : IDisposable
         var navigator = new FakeChatClient
         {
             ResponseHandler = (_, _, _) =>
-                Task.FromResult("""{"drillDown":["n0001"],"answerNodes":["n0001"],"reason":"需要下钻"}"""),
+                Task.FromResult("""{"drillDown":["n0001"],"answerNodes":[],"reason":"需要下钻"}"""),
         };
         engine.ChatClient = navigator;
         var retriever = new KnowledgeQaRetriever(engine);
@@ -172,6 +171,64 @@ public sealed class KnowledgeQaRetrievalTests : IDisposable
         var first = result.Sources[0];
         Assert.Equal("n0002", first.NodeId);
         Assert.Contains("降级", first.Reason);
+    }
+
+    [Fact]
+    public async Task Retrieve_InternalOverviewNode_IsAcceptedWhenParentChunkWithinBudget()
+    {
+        var engine = await CreateEngineWithDoc(new KnowledgeQaEngineOptions { TopKChapters = 3 });
+        var navigator = new FakeChatClient
+        {
+            ResponseHandler = (_, _, _) =>
+                Task.FromResult("""{"drillDown":[],"answerNodes":["n0001"],"reason":"完整流程需要覆盖全文"}"""),
+        };
+        engine.ChatClient = navigator;
+        var retriever = new KnowledgeQaRetriever(engine);
+
+        var result = await retriever.RetrieveAsync("TotalChrom 如何安装");
+
+        var source = Assert.Single(result.Sources);
+        Assert.Equal("n0001", source.NodeId);
+        Assert.Contains("SENTINEL-A", source.Text);
+        Assert.Contains("SENTINEL-B", source.Text);
+        Assert.Contains("SENTINEL-C", source.Text);
+    }
+
+    [Fact]
+    public async Task Retrieve_InternalOverviewNode_OverBudgetFallsBackToDrillDown()
+    {
+        // 构造超过 MaxEvidenceChars 的内部父块，验证仍会下钻而不是注入超大文本
+        var engine = await CreateEngineWithDoc(new KnowledgeQaEngineOptions { TopKChapters = 3 });
+        var docId = Assert.Single(new KnowledgeQaCatalogStore().Read().Documents).DocId;
+        var chunksPath = Path.Combine(KnowledgeQaPaths.JsonDocumentDirectory(docId), "chunks.json");
+        var chunks = KnowledgeQaJson.Read<ChunksDocument>(chunksPath)!;
+        var rootChunk = chunks.Chunks.Single(chunk => chunk.NodeId == "n0001" && chunk.ChunkKind == "parent");
+        rootChunk.Text = new string('x', KnowledgeQaConstants.MaxEvidenceChars + 100);
+        KnowledgeQaJson.Write(chunksPath, chunks);
+
+        var calls = 0;
+        var navigator = new FakeChatClient
+        {
+            ResponseHandler = (messages, _, _) =>
+            {
+                calls++;
+                var prompt = messages.LastOrDefault()?.Text ?? string.Empty;
+                if (prompt.Contains("\"nodeId\":\"n0002\"", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""{"drillDown":[],"answerNodes":["n0002"],"reason":"叶子"}""");
+                }
+
+                return Task.FromResult("""{"drillDown":[],"answerNodes":["n0001"],"reason":"尝试选父节点"}""");
+            },
+        };
+        engine.ChatClient = navigator;
+        var retriever = new KnowledgeQaRetriever(engine);
+
+        var result = await retriever.RetrieveAsync("完整安装流程");
+
+        Assert.Equal(2, calls); // 父节点超预算后转入下钻，再选叶子
+        var source = Assert.Single(result.Sources);
+        Assert.Equal("n0002", source.NodeId);
     }
 
     [Fact]
