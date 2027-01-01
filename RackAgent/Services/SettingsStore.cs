@@ -21,6 +21,8 @@ public sealed class SettingsStore : ISettingsStore
     public AppSettings Load()
     {
         var defaults = _configuration.GetSection("RackAgent").Get<AppSettings>() ?? new AppSettings();
+        defaults.KnowledgeQa ??= new KnowledgeQaOptions();
+        defaults.KnowledgeQa.Normalize();
 
         AppSettings settings;
         try
@@ -35,6 +37,7 @@ public sealed class SettingsStore : ISettingsStore
                 {
                     loaded.ToolSets = NormalizeLegacyIds(loaded.ToolSets);
                     loaded.ToolSets = MergeToolSets(defaults.ToolSets, loaded.ToolSets);
+                    EnsureKnowledgeQa(loaded, defaults, json);
                     settings = loaded;
                     EnsureModels(settings, defaults);
                     return settings;
@@ -47,8 +50,35 @@ public sealed class SettingsStore : ISettingsStore
 
         settings = defaults;
         settings.ToolSets = defaults.ToolSets;
+        settings.KnowledgeQa = defaults.KnowledgeQa.Clone();
         EnsureModels(settings, defaults);
         return settings;
+    }
+
+    /// <summary>
+    /// 用户设置文件没有 KnowledgeQa 节时继承 appsettings 的默认节（避免属性初始化器覆盖管理默认值），
+    /// 存在时做归一化。
+    /// </summary>
+    private static void EnsureKnowledgeQa(AppSettings loaded, AppSettings defaults, string rawJson)
+    {
+        var hasSection = false;
+        try
+        {
+            using var document = JsonDocument.Parse(rawJson);
+            if (document.RootElement.ValueKind == JsonValueKind.Object)
+            {
+                hasSection = document.RootElement.EnumerateObject()
+                    .Any(property => string.Equals(property.Name, "KnowledgeQa", StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        catch
+        {
+        }
+
+        loaded.KnowledgeQa = hasSection && loaded.KnowledgeQa is not null
+            ? loaded.KnowledgeQa
+            : defaults.KnowledgeQa.Clone();
+        loaded.KnowledgeQa.Normalize();
     }
 
     private void EnsureModels(AppSettings settings, AppSettings defaults)
@@ -102,6 +132,9 @@ public sealed class SettingsStore : ISettingsStore
                 ? null
                 : new ModelReference { ProviderId = provider.Id, ModelId = provider.Models[0].Id };
         }
+
+        settings.KnowledgeQa ??= new KnowledgeQaOptions();
+        settings.KnowledgeQa.Normalize();
 
         settings.Provider = null;
         settings.BaseUrl = null;

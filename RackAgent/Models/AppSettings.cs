@@ -16,6 +16,8 @@ public sealed class AppSettings
 
     public List<ToolSetConfig> ToolSets { get; set; } = new();
 
+    public KnowledgeQaOptions KnowledgeQa { get; set; } = new();
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Provider { get; set; }
 
@@ -43,6 +45,7 @@ public sealed class AppSettings
                 RequireConfirmation = set.RequireConfirmation,
             })
             .ToList(),
+        KnowledgeQa = KnowledgeQa.Clone(),
         Provider = Provider,
         BaseUrl = BaseUrl,
         Model = Model,

@@ -1,0 +1,264 @@
+using System.IO;
+using System.Text.Json;
+using Microsoft.Extensions.Configuration;
+using RackAgent.Models;
+using RackAgent.Services;
+using RackAgent.ViewModels;
+using Xunit;
+
+namespace RackAgent.Tests;
+
+public sealed class KnowledgeQaConfigTests : IDisposable
+{
+    private readonly string _dataDir = TestPaths.CreateTempDirectory("config");
+
+    public KnowledgeQaConfigTests()
+    {
+        Environment.SetEnvironmentVariable("RackAGENT_DATA_DIR", _dataDir);
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable("RackAGENT_DATA_DIR", null);
+        TestPaths.TryDelete(_dataDir);
+    }
+
+    private static IConfiguration BuildConfiguration(string knowledgeQaEnabled = "false") =>
+        new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["RackAgent:DefaultModel:ProviderId"] = "p",
+                ["RackAgent:DefaultModel:ModelId"] = "m",
+                ["RackAgent:Providers:0:Id"] = "p",
+                ["RackAgent:Providers:0:Name"] = "P",
+                ["RackAgent:Providers:0:Kind"] = "openai-compatible",
+                ["RackAgent:Providers:0:BaseUrl"] = "http://localhost/v1",
+                ["RackAgent:Providers:0:Models:0:Id"] = "m",
+                ["RackAgent:SystemPrompt"] = "default prompt",
+                ["RackAgent:Temperature"] = "0.7",
+                ["RackAgent:MaxOutputTokens"] = "1024",
+                ["RackAgent:KnowledgeQa:Enabled"] = knowledgeQaEnabled,
+                ["RackAgent:KnowledgeQa:StorageType"] = "JSON",
+                ["RackAgent:KnowledgeQa:TopKChapters"] = "4",
+                ["RackAgent:KnowledgeQa:MaxCandidateDocs"] = "2",
+            })
+            .Build();
+
+    [Fact]
+    public void Validate_AcceptsLegalValuesAndRejectsInvalid()
+    {
+        var options = new KnowledgeQaOptions();
+        options.Normalize();
+        Assert.Null(options.Validate());
+
+        options.StorageType = "SQLITE_BM25";
+        options.Normalize();
+        Assert.Equal("sqlite_bm25", options.StorageType);
+        Assert.Null(options.Validate());
+
+        options.StorageType = "sqlitebogus";
+        Assert.NotNull(options.Validate());
+        Assert.Contains("json", options.Validate());
+
+        Assert.NotNull(new KnowledgeQaOptions { TopKChapters = 0 }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { TopKChapters = 6 }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { MaxCandidateDocs = 0 }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { MaxNavigationDepth = 7 }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { MaxNodesPerLevel = 7 }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { RecentTurns = 3 }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { MinImageSide = 513 }.Validate());
+    }
+
+    [Fact]
+    public void Clone_IsDeepCopy()
+    {
+        var original = new AppSettings
+        {
+            KnowledgeQa = new KnowledgeQaOptions
+            {
+                Enabled = true,
+                StorageType = "sqlite",
+                TopKChapters = 2,
+                CaptionModel = new ModelReference { ProviderId = "p", ModelId = "m" },
+            },
+        };
+
+        var clone = original.Clone();
+        clone.KnowledgeQa.Enabled = false;
+        clone.KnowledgeQa.TopKChapters = 5;
+        clone.KnowledgeQa.CaptionModel!.ModelId = "other";
+
+        Assert.True(original.KnowledgeQa.Enabled);
+        Assert.Equal(2, original.KnowledgeQa.TopKChapters);
+        Assert.Equal("m", original.KnowledgeQa.CaptionModel!.ModelId);
+        Assert.Equal("sqlite", original.KnowledgeQa.StorageType);
+    }
+
+    [Fact]
+    public void Load_LegacySettingsWithoutKnowledgeQa_InheritsDefaults()
+    {
+        var store = new SettingsStore(BuildConfiguration(), new FakeCredentialStore());
+        File.WriteAllText(store.SettingsFilePath, """
+            {
+              "DefaultModel": { "ProviderId": "p", "ModelId": "m" },
+              "Providers": [
+                { "Id": "p", "Name": "P", "Kind": "openai-compatible", "BaseUrl": "http://localhost", "Models": [ { "Id": "m" } ] }
+              ],
+              "SystemPrompt": "legacy",
+              "Temperature": 0.5,
+              "MaxOutputTokens": 512,
+              "ToolSets": []
+            }
+            """);
+
+        var settings = store.Load();
+        Assert.False(settings.KnowledgeQa.Enabled);
+        Assert.Equal("json", settings.KnowledgeQa.StorageType);
+        Assert.Equal(4, settings.KnowledgeQa.TopKChapters);
+        Assert.Equal(2, settings.KnowledgeQa.MaxCandidateDocs);
+        Assert.Equal(80, settings.KnowledgeQa.MinImageSide);
+    }
+
+    [Fact]
+    public void Load_SavedSettingsNormalizesFields()
+    {
+        var store = new SettingsStore(BuildConfiguration(), new FakeCredentialStore());
+        var settings = store.Load();
+        settings.KnowledgeQa.Enabled = true;
+        settings.KnowledgeQa.StorageType = "SQLITE";
+        settings.KnowledgeQa.ModuleFilter = "  校准模块  ";
+        store.Save(settings);
+
+        var loaded = store.Load();
+        Assert.True(loaded.KnowledgeQa.Enabled);
+        Assert.Equal("sqlite", loaded.KnowledgeQa.StorageType);
+        Assert.Equal("校准模块", loaded.KnowledgeQa.ModuleFilter);
+    }
+
+    [Fact]
+    public void Load_ExistingSectionOverridesDefaults()
+    {
+        var store = new SettingsStore(BuildConfiguration(), new FakeCredentialStore());
+        File.WriteAllText(store.SettingsFilePath, """
+            {
+              "Providers": [
+                { "Id": "p", "Name": "P", "Kind": "openai-compatible", "BaseUrl": "http://localhost", "Models": [ { "Id": "m" } ] }
+              ],
+              "DefaultModel": { "ProviderId": "p", "ModelId": "m" },
+              "KnowledgeQa": { "Enabled": true, "StorageType": "sqlite", "TopKChapters": 1 }
+            }
+            """);
+
+        var loaded = store.Load();
+        Assert.True(loaded.KnowledgeQa.Enabled);
+        Assert.Equal("sqlite", loaded.KnowledgeQa.StorageType);
+        Assert.Equal(1, loaded.KnowledgeQa.TopKChapters);
+        // 未在用户文件中出现的字段沿用属性默认值
+        Assert.Equal(3, loaded.KnowledgeQa.MaxCandidateDocs);
+    }
+
+    [Fact]
+    public async Task SettingsViewModel_Save_PreservesKnowledgeQaAndValidationBlocksSave()
+    {
+        var configuration = BuildConfiguration("false");
+        var store = new SettingsStore(configuration, new FakeCredentialStore());
+        var initial = store.Load();
+        initial.KnowledgeQa.Enabled = true;
+        initial.KnowledgeQa.StorageType = "sqlite_bm25";
+        initial.KnowledgeQa.TopKChapters = 2;
+        initial.KnowledgeQa.ModuleFilter = "校准";
+        initial.KnowledgeQa.CaptionModel = new ModelReference { ProviderId = "p", ModelId = "vision" };
+        store.Save(initial);
+
+        var registry = new FakeToolSetRegistry();
+        var agentService = new FakeAgentService();
+        var viewModel = new SettingsViewModel(store, new FakeCredentialStore(), registry, agentService, new FakeModelCatalogService());
+        viewModel.Load();
+
+        // 只改系统提示词并保存，KnowledgeQa 高级字段不能丢
+        viewModel.SystemPrompt = "new prompt";
+        bool? closed = null;
+        viewModel.RequestClose += result => closed = result;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.True(closed);
+        var saved = store.Load();
+        Assert.True(saved.KnowledgeQa.Enabled);
+        Assert.Equal("sqlite_bm25", saved.KnowledgeQa.StorageType);
+        Assert.Equal(2, saved.KnowledgeQa.TopKChapters);
+        Assert.Equal("校准", saved.KnowledgeQa.ModuleFilter);
+        Assert.Equal("vision", saved.KnowledgeQa.CaptionModel!.ModelId);
+        Assert.Equal("new prompt", saved.SystemPrompt);
+
+        // 非法 StorageType：不保存、不关窗、显示 StatusMessage
+        var previousJson = File.ReadAllText(store.SettingsFilePath);
+        var invalid = new KnowledgeQaOptions { Enabled = true, StorageType = "bad_mode" };
+        store.Save(new AppSettings
+        {
+            DefaultModel = saved.DefaultModel,
+            Providers = saved.Providers,
+            SystemPrompt = "should not persist",
+            KnowledgeQa = invalid,
+        });
+        var beforeInvalidJson = File.ReadAllText(store.SettingsFilePath);
+        viewModel.Load();
+        viewModel.SystemPrompt = "changed again";
+        agentService.ApplyCount = 0;
+        closed = null;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.Null(closed);
+        Assert.False(string.IsNullOrWhiteSpace(viewModel.StatusMessage));
+        Assert.Contains("存储类型", viewModel.StatusMessage);
+        Assert.Equal(beforeInvalidJson, File.ReadAllText(store.SettingsFilePath));
+        Assert.NotEqual(previousJson, beforeInvalidJson);
+        Assert.Equal(0, agentService.ApplyCount);
+    }
+
+    private sealed class FakeCredentialStore : ICredentialStore
+    {
+        private readonly Dictionary<string, string> _keys = new(StringComparer.OrdinalIgnoreCase);
+        public bool HasApiKey(string providerId) => _keys.ContainsKey(providerId);
+        public string? GetApiKey(string providerId) => _keys.GetValueOrDefault(providerId);
+        public void SetApiKey(string providerId, string apiKey) => _keys[providerId] = apiKey;
+        public void ClearApiKey(string providerId) => _keys.Remove(providerId);
+        public void MigrateLegacyApiKey(string providerId) { }
+    }
+
+    private sealed class FakeToolSetRegistry : IToolSetRegistry
+    {
+        public IReadOnlyList<ToolSetDescriptor> ToolSets => Array.Empty<ToolSetDescriptor>();
+        public event EventHandler? Changed { add { } remove { } }
+        public void Load(IEnumerable<ToolSetDescriptor> sets) { }
+        public void SetEnabled(string id, bool enabled) { }
+        public void SetRequireConfirmation(string id, bool requireConfirmation) { }
+        public IReadOnlyList<Microsoft.Extensions.AI.AIFunction> GetEnabledTools() => Array.Empty<Microsoft.Extensions.AI.AIFunction>();
+    }
+
+    private sealed class FakeAgentService : IAgentService
+    {
+        public int ApplyCount { get; set; }
+        public bool IsRunning => false;
+        public bool IsAgentReady => true;
+        public string? CurrentModel => "p / m";
+        public string? CurrentProviderId => "p";
+        public string? CurrentModelId => "m";
+        public event EventHandler? Changed { add { } remove { } }
+        public Task ApplySettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
+        {
+            ApplyCount++;
+            return Task.CompletedTask;
+        }
+        public Task ResetSessionAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<string?> ExportSessionAsync(CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
+        public Task RestoreSessionAsync(string? sessionJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SwitchConversationAsync(string? sessionJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SendAsync(string input, IProgress<AgentStreamEvent> progress, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    private sealed class FakeModelCatalogService : IModelCatalogService
+    {
+        public Task<IReadOnlyList<ModelCatalogEntry>> ListModelsAsync(string apiKey, string baseUrl, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ModelCatalogEntry>>(Array.Empty<ModelCatalogEntry>());
+    }
+}

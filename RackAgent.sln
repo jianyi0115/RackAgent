@@ -13,6 +13,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RackAgent.Tools.Math", "Rac
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RackAgent.Tools.File", "RackAgent.Tools.File\RackAgent.Tools.File.csproj", "{EB35DBB7-52A2-4653-8AD5-DBDC067C8E77}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "RackAgent.Tests", "RackAgent.Tests\RackAgent.Tests.csproj", "{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -83,6 +85,18 @@ Global
 		{EB35DBB7-52A2-4653-8AD5-DBDC067C8E77}.Release|x64.Build.0 = Release|Any CPU
 		{EB35DBB7-52A2-4653-8AD5-DBDC067C8E77}.Release|x86.ActiveCfg = Release|Any CPU
 		{EB35DBB7-52A2-4653-8AD5-DBDC067C8E77}.Release|x86.Build.0 = Release|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Debug|x64.Build.0 = Debug|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Debug|x86.Build.0 = Debug|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Release|Any CPU.Build.0 = Release|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Release|x64.ActiveCfg = Release|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Release|x64.Build.0 = Release|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Release|x86.ActiveCfg = Release|Any CPU
+		{4277793B-AFF4-47C5-8C68-F2CA1793AF4B}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

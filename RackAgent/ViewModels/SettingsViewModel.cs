@@ -18,6 +18,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly IAgentService _agentService;
     private readonly IModelCatalogService _modelCatalogService;
     private readonly HashSet<string> _loadedProviderIds = new(StringComparer.OrdinalIgnoreCase);
+    private KnowledgeQaOptions _knowledgeQa = new();
 
     public SettingsViewModel(
         ISettingsStore settingsStore,
@@ -56,6 +57,9 @@ public partial class SettingsViewModel : ObservableObject
     private string statusMessage = string.Empty;
 
     [ObservableProperty]
+    private bool knowledgeQaEnabled;
+
+    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(FetchModelsCommand))]
     private bool isFetchingModels;
 
@@ -68,6 +72,8 @@ public partial class SettingsViewModel : ObservableObject
         Temperature = settings.Temperature;
         MaxOutputTokens = settings.MaxOutputTokens;
         StatusMessage = string.Empty;
+        _knowledgeQa = settings.KnowledgeQa.Clone();
+        KnowledgeQaEnabled = _knowledgeQa.Enabled;
 
         _loadedProviderIds.Clear();
         Providers.Clear();
@@ -282,6 +288,16 @@ public partial class SettingsViewModel : ObservableObject
             _credentialStore.ClearApiKey(removedId);
         }
 
+        var knowledgeQa = _knowledgeQa.Clone();
+        knowledgeQa.Enabled = KnowledgeQaEnabled;
+        knowledgeQa.Normalize();
+        var knowledgeQaError = knowledgeQa.Validate();
+        if (knowledgeQaError is not null)
+        {
+            StatusMessage = knowledgeQaError;
+            return;
+        }
+
         var settings = new AppSettings
         {
             DefaultModel = new ModelReference
@@ -301,9 +317,11 @@ public partial class SettingsViewModel : ObservableObject
                     RequireConfirmation = item.RequireConfirmation,
                 })
                 .ToList(),
+            KnowledgeQa = knowledgeQa,
         };
 
         _settingsStore.Save(settings);
+        _knowledgeQa = knowledgeQa;
 
         foreach (var item in ToolSets)
         {
