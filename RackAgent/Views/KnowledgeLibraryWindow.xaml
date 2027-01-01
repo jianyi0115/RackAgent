@@ -48,6 +48,7 @@
                            FontSize="12" Foreground="#475569" TextWrapping="Wrap" />
                 <Button Grid.Column="1" Content="重建索引" Margin="8,0,0,0"
                         Style="{StaticResource LibraryButtonStyle}"
+                        ToolTip="从 JSON 基础层重建当前存储类型对应的派生索引（禁用的文档不参与重建）"
                         Command="{Binding ReindexCommand}" />
                 <Button Grid.Column="2" Content="关闭" Margin="8,0,0,0"
                         Style="{StaticResource LibraryButtonStyle}"

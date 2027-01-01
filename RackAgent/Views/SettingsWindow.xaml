@@ -498,6 +498,7 @@
                                     Command="{Binding OpenKnowledgeLibraryCommand}" />
                             <Button Content="重建索引" Padding="14,7" Margin="10,0,0,0"
                                     Background="#E2E8F0" Foreground="#0F172A" BorderThickness="0" Cursor="Hand"
+                                    ToolTip="从 JSON 基础层重建当前存储类型对应的派生索引（禁用的文档不参与重建）"
                                     Command="{Binding ReindexKnowledgeQaCommand}" />
                         </StackPanel>
 
