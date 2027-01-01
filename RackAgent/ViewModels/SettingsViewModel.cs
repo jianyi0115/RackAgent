@@ -16,18 +16,21 @@ public partial class SettingsViewModel : ObservableObject
     private readonly ICredentialStore _credentialStore;
     private readonly IToolSetRegistry _toolSetRegistry;
     private readonly IAgentService _agentService;
+    private readonly IModelCatalogService _modelCatalogService;
     private readonly HashSet<string> _loadedProviderIds = new(StringComparer.OrdinalIgnoreCase);
 
     public SettingsViewModel(
         ISettingsStore settingsStore,
         ICredentialStore credentialStore,
         IToolSetRegistry toolSetRegistry,
-        IAgentService agentService)
+        IAgentService agentService,
+        IModelCatalogService modelCatalogService)
     {
         _settingsStore = settingsStore;
         _credentialStore = credentialStore;
         _toolSetRegistry = toolSetRegistry;
         _agentService = agentService;
+        _modelCatalogService = modelCatalogService;
     }
 
     public ObservableCollection<ToolSetItemViewModel> ToolSets { get; } = new();
@@ -51,6 +54,10 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private string statusMessage = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(FetchModelsCommand))]
+    private bool isFetchingModels;
 
     public event Action<bool>? RequestClose;
 
@@ -146,6 +153,58 @@ public partial class SettingsViewModel : ObservableObject
         provider.HasExistingKey = false;
         provider.ApiKey = string.Empty;
         StatusMessage = $"已清除「{provider.Name}」的已保存密钥。";
+    }
+
+    private bool CanFetchModels(ProviderItemViewModel? provider) => !IsFetchingModels && provider is not null;
+
+    /// <summary>
+    /// 从提供商拉取模型清单（<c>GET {base}/models</c>，OpenAI / Ollama / vLLM / Foundry 等均支持）。
+    /// 仅填充界面，不写入凭证——凭证仍由「保存」统一落盘。
+    /// </summary>
+    [RelayCommand(CanExecute = nameof(CanFetchModels))]
+    private async Task FetchModelsAsync(ProviderItemViewModel? provider)
+    {
+        if (provider is null)
+        {
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(provider.BaseUrl))
+        {
+            StatusMessage = "请先填写 Base URL（例如 https://api.openai.com/v1），再获取模型。";
+            return;
+        }
+
+        var apiKey = !string.IsNullOrWhiteSpace(provider.ApiKey)
+            ? provider.ApiKey.Trim()
+            : _credentialStore.GetApiKey(provider.Id) ?? string.Empty;
+
+        IsFetchingModels = true;
+        StatusMessage = "正在获取模型列表…";
+        try
+        {
+            var models = await _modelCatalogService.ListModelsAsync(apiKey, provider.BaseUrl.Trim());
+            if (models.Count == 0)
+            {
+                StatusMessage = "该地址没有返回任何模型，请确认 Base URL 与凭证权限。";
+                return;
+            }
+
+            provider.ApplyFetchedModels(models);
+            StatusMessage = $"已获取 {models.Count} 个模型，记得点击「保存」生效。";
+        }
+        catch (ModelCatalogException ex)
+        {
+            StatusMessage = ex.Message;
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"获取模型列表失败：{ex.Message}";
+        }
+        finally
+        {
+            IsFetchingModels = false;
+        }
     }
 
     [RelayCommand]

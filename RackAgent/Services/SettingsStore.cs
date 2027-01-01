@@ -87,6 +87,7 @@ public sealed class SettingsStore : ISettingsStore
             }
 
             provider.Id = provider.Id.Trim();
+            provider.Kind = ProviderKinds.Normalize(provider.Kind);
             provider.Models.RemoveAll(model => string.IsNullOrWhiteSpace(model.Id));
             foreach (var model in provider.Models)
             {

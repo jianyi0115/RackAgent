@@ -316,8 +316,73 @@ public sealed class ModelReference { public string ProviderId { get; set; } publ
 
 ## 14. 已知限制与后续
 
-- 仅保存单一“当前对话”。
+- ~~仅保存单一“当前对话”~~ → 已由多会话替代，见 §16。
 - 会话 JSON 依赖 Provider，切换后可能回退为新会话（已容错）。
 - 工具集粒度到程序集；单个函数不可单独开关。
 - Markdown 未覆盖表格/任务列表等扩展。
 - 工具确认为阻塞弹窗，无“本次全部允许”。
+
+---
+
+## 15. 提供商接入抽象与模型清单拉取
+
+> 原计划接入 GitHub Models，但该服务已于 **2026-07-30 整体下线**（官方文档确认：playground、模型目录、推理 API、BYOK 全部停止）。因此本期保留通用能力、移除该类型，模型来源仍是任意 OpenAI 兼容服务。
+
+**接入抽象**
+
+- 新增 `IChatClientFactory`（`ProviderKind` → `IChatClient`）：`AgentFactory` 只负责解析默认模型与装配工具集，客户端构造与凭证/地址校验下沉到工厂。
+- `OpenAiProtocolChatClientFactory` 基类承载「API Key + BaseUrl 校验 + `OpenAIClient` 构造」，两个子类只决定端点：`OpenAICompatibleChatClientFactory`（`/chat/completions`）与 `OpenAIResponsesChatClientFactory`（`/responses`）。
+- 为什么两种都要：Copilot 的 GPT-6 / MAI 系列、OpenAI 新模型**只提供 Responses 端点**，对 `/chat/completions` 直接返回 `unsupported_api_for_model`；而 Ollama / vLLM 这类服务通常只有 Chat Completions。二者不可互相替代。
+- `Responses` 相关 API 在当前 OpenAI / M.E.AI 版本仍标记 `[Experimental("OPENAI001")]`，在调用处局部 `#pragma` 压制并注明升级时需复评。
+- `ModelProviderConfig.Kind` 存字符串（非枚举）：未知或历史取值（含已下线的 `github-models`）统一降级为 `openai-compatible`，避免整份设置反序列化失败、被 `catch` 吞掉后静默清空用户配置。
+
+**模型能力与采样参数**
+
+`ModelConfig` 增加 `MaxOutputTokens` / `SupportsTemperature` / `SupportsTools`。`ModelCapabilities` 按模型收敛 `ChatOptions`：推理/新一代模型自动去掉 `temperature`，否则上游直接 400（实测 Copilot 返回 `Unsupported parameter: 'temperature'`）。
+
+判定规则（先剥离 `owner/` 前缀）：`o1` / `o3` / `o4` 系；以及 `gpt-<major>` 中主版本 **≥ 5** 的全部（`gpt-5.x`、`gpt-6.1-sol`、`gpt-6.2-astra`…）。`gpt-4.1` 及更早仍然接受 `temperature`。模型级 `MaxOutputTokens` 可覆盖全局。
+
+**模型清单拉取（「获取模型」按钮）**
+
+`IModelCatalogService` 调 `GET {base}/models`，宽松解析 `data` / `models` / 根数组，过滤 `embeddings`、`model_picker_enabled=false`、`supported_in_api=false`，回填输出上限与工具支持。兼容两种命名形状：OpenAI 的 `id` / `name`，以及 Codex 形状的 **`slug` / `display_name`**（CC Switch 本地路由即此形状）。地址拼接容忍结尾斜杠与已含 `/models` 的情况。
+
+错误处理是本轮的重点修复项：
+
+- 响应非 JSON（例如上游返回纯文本）不再冒泡 `JsonException`，而是报「该地址返回的不是 JSON（HTTP 200，URL）：内容片段」，并提示检查 Base URL；
+- 401 / 403 / 404 / 429 分别映射为中文说明，且都带上请求地址，便于定位是哪个 Base URL 出的问题。
+
+**兼容**
+
+曾用 `github-models` 类型保存过的配置会自动降级为 OpenAI 兼容提供商（模型行保留），用户只需改 Base URL 或删除该提供商。
+
+**验证**
+
+- `dotnet build -c Release` 0 错误。
+- 隔离冒烟 13 项通过（类型归一化含历史取值、旧设置兼容、降级迁移、保存回读、模型名启发式、能力收敛、错误文案、客户端构造、`/models` 解析与过滤、请求地址拼接、**非 JSON 响应可读报错**、401 映射、`SettingsWindow` XAML 构造）。
+- 真实链路联调（CC Switch 4.0.52 本地路由 → Copilot Business）2 项通过：`/v1/models` 解析出 21 个模型（`slug` 形状）；`openai-responses` 通道流式对话返回正常文本。
+
+Copilot 订阅的接入方式与三条可选路线（自建网关 / 官方 SDK / 内部接口）对比见 [docs/copilot-provider-design.md](docs/copilot-provider-design.md)。
+
+---
+
+## 16. 多会话与对话历史（已实现）
+
+把「只能保存一个对话」升级为可列表、可切换、可重命名、可删除的多会话：
+
+- 存储为 `conversations/index.json`（元数据）+ `conversations/<id>.json`（消息 + Agent 会话状态），列表页只读 index；旧 `conversation.json` 自动迁移并保留 `.bak`。
+- 每个会话独立保存 `SessionJson`，切换时「先导出旧会话 → 再恢复目标会话」；恢复失败则退化为新会话但保留消息记录。
+- 标题从首条用户消息自动生成（截断 24 字，可手动覆盖）；按最近活动倒序；保留最近 200 个。
+- **删除走回收站**：移入 `conversations/trash/`，可恢复 / 永久删除，30 天自动清理。
+- 左侧栏 240px、**可折叠**（`ui-state.json` 记住状态）；新建、列表、右键重命名/删除；生成中禁止切换。
+- 模型仍全局唯一，不做会话级模型覆盖；index 只记录 `modelId` 快照用于诊断。
+- 存储选型结论见设计稿 §12：仍用 JSON 文件，不引入 LiteDB/SQLite，并记录了升级触发条件。
+
+**验证**
+
+- `dotnet build -c Release -t:Rebuild`：0 错误（220 个警告全部是既有的 CS8632）。
+- 存储夹具 77 项：CRUD/排序/标题截断/索引校验、回收站与过期清理、索引损坏重建、旧版（camelCase + PascalCase）迁移、`ui-state` 持久化。
+- ViewModel 夹具：68 项，含「先存旧再切」时序、忙碌时拒绝切换、删除当前会话自动选下一条、真实存储跨层集成。
+- 跨会话集成（真实 `ConversationStore` + 真实 `AgentService` + 桩服务）：会话 B 的请求不含 A 的消息；切回 A 后请求同时包含 A 的上一轮与本轮、不含 B；模拟重启后列表 2 条且 `LastActiveId` 正确、消息与 `SessionJson` 俱在、标题自动生成、删除进回收站。
+- 列表顺序回归：仅切换（无新消息）不刷新 `UpdatedAt`、不改变顺序；有新消息后该会话才移到最前。`updatedAt` 的语义是「最后一次对话活动」，不是「最后一次落盘」。
+
+完整设计（目录布局、接口、迁移、回收站、边界、测试、任务拆解）见 [docs/conversation-history-design.md](docs/conversation-history-design.md)。

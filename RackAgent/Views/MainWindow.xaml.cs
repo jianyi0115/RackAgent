@@ -1,21 +1,40 @@
+#nullable enable
+
 using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
+using RackAgent.Services;
 using RackAgent.ViewModels;
 
 namespace RackAgent.Views;
 
 public partial class MainWindow : Window
 {
-    private readonly MainViewModel _viewModel;
+    /// <summary>侧栏展开时的最小宽度（设计 §6：860）。</summary>
+    private const double ExpandedMinWidth = 860;
 
-    public MainWindow(MainViewModel viewModel)
+    /// <summary>侧栏收起后允许缩回 720。</summary>
+    private const double CollapsedMinWidth = 720;
+
+    private readonly MainViewModel _viewModel;
+    private readonly IDialogService _dialogService;
+
+    /// <summary>当前已订阅 <see cref="INotifyPropertyChanged.PropertyChanged"/> 的 DataContext。</summary>
+    private INotifyPropertyChanged? _observedDataContext;
+
+    public MainWindow(MainViewModel viewModel, IDialogService dialogService)
     {
         InitializeComponent();
+
         _viewModel = viewModel;
-        DataContext = viewModel;
+        _dialogService = dialogService;
+
+        DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
+
+        DataContext = viewModel;
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)
@@ -27,6 +46,87 @@ public partial class MainWindow : Window
 
         _viewModel.ContentUpdated += (_, _) => ScrollToEnd();
         ScrollToEnd();
+    }
+
+    private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (_observedDataContext is not null)
+        {
+            _observedDataContext.PropertyChanged -= OnViewModelPropertyChanged;
+        }
+
+        _observedDataContext = e.NewValue as INotifyPropertyChanged;
+        if (_observedDataContext is not null)
+        {
+            _observedDataContext.PropertyChanged += OnViewModelPropertyChanged;
+        }
+
+        UpdateMinWidth();
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // 空属性名表示「所有属性都变了」。
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName == nameof(MainViewModel.IsSidebarCollapsed))
+        {
+            UpdateMinWidth();
+        }
+    }
+
+    /// <summary>侧栏展开 860，收起后允许缩到 720（设计 §6）。</summary>
+    private void UpdateMinWidth()
+    {
+        MinWidth = _viewModel.IsSidebarCollapsed ? CollapsedMinWidth : ExpandedMinWidth;
+    }
+
+    private async void RenameConversation_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ConversationItemViewModel item } || _viewModel.IsBusy)
+        {
+            return;
+        }
+
+        var title = await _dialogService.PromptAsync("重命名会话", "请输入新的会话标题：", item.Title);
+        if (title is null)
+        {
+            return;
+        }
+
+        title = title.Trim();
+        if (title.Length == 0 || string.Equals(title, item.Title, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        // 视图模型约定：RenameConversationCommand(item) 以 item.Title 的当前值落库，命令内部不弹框。
+        item.Title = title;
+        if (_viewModel.RenameConversationCommand.CanExecute(item))
+        {
+            _viewModel.RenameConversationCommand.Execute(item);
+        }
+    }
+
+    private async void DeleteConversation_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: ConversationItemViewModel item } || _viewModel.IsBusy)
+        {
+            return;
+        }
+
+        var confirmed = await _dialogService.ConfirmAsync(
+            "删除会话",
+            $"确定删除会话「{item.Title}」吗？\n\n会话会移入回收站，可在 30 天内恢复。");
+
+        if (!confirmed)
+        {
+            return;
+        }
+
+        if (_viewModel.DeleteConversationCommand.CanExecute(item))
+        {
+            _viewModel.DeleteConversationCommand.Execute(item);
+        }
     }
 
     private void ScrollToEnd()

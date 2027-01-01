@@ -10,6 +10,12 @@ public interface IAgentService
 
     string? CurrentModel { get; }
 
+    /// <summary>当前默认模型的提供商 id，用于会话文件的模型快照（设计 §3.2）。</summary>
+    string? CurrentProviderId { get; }
+
+    /// <summary>当前默认模型的模型 id，用于会话文件的模型快照（设计 §3.2）。</summary>
+    string? CurrentModelId { get; }
+
     Task ApplySettingsAsync(AppSettings settings, CancellationToken cancellationToken = default);
 
     Task ResetSessionAsync(CancellationToken cancellationToken = default);
@@ -17,6 +23,13 @@ public interface IAgentService
     Task<string?> ExportSessionAsync(CancellationToken cancellationToken = default);
 
     Task RestoreSessionAsync(string? sessionJson, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 切换到另一个会话（设计 §4.3 的第 2 步）：<paramref name="sessionJson"/> 为空表示新会话
+    /// （<see cref="ResetSessionAsync"/>），否则尝试恢复（失败沿用现有容错，退化为新会话且不抛异常）。
+    /// 调用方必须**先**用 <see cref="ExportSessionAsync"/> 把旧会话写盘，再调用本方法。
+    /// </summary>
+    Task SwitchConversationAsync(string? sessionJson, CancellationToken cancellationToken = default);
 
     Task SendAsync(string input, IProgress<AgentStreamEvent> progress, CancellationToken cancellationToken);
 
