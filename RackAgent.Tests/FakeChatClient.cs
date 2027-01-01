@@ -12,9 +12,19 @@ internal sealed class FakeChatClient : IChatClient
 
     public Func<IReadOnlyList<ChatMessage>, ChatOptions?, CancellationToken, Task<string>> Handler { get; set; }
 
+    public Func<IReadOnlyList<ChatMessage>, ChatOptions?, CancellationToken, Task<string>>? ResponseHandler { get; set; }
+
+    public Func<IReadOnlyList<ChatMessage>, ChatOptions?, CancellationToken, Task<string>>? StreamingHandler { get; set; }
+
     public List<List<ChatMessage>> Requests { get; } = new();
 
     public List<ChatOptions?> RequestOptions { get; } = new();
+
+    public List<List<ChatMessage>> ResponseRequests { get; } = new();
+
+    public List<List<ChatMessage>> StreamingRequests { get; } = new();
+
+    public List<ChatOptions?> StreamingOptions { get; } = new();
 
     public async Task<ChatResponse> GetResponseAsync(
         IEnumerable<ChatMessage> messages,
@@ -24,7 +34,9 @@ internal sealed class FakeChatClient : IChatClient
         var list = messages.ToList();
         Requests.Add(list);
         RequestOptions.Add(options);
-        var text = await Handler(list, options, cancellationToken).ConfigureAwait(false);
+        ResponseRequests.Add(list);
+        var handler = ResponseHandler ?? Handler;
+        var text = await handler(list, options, cancellationToken).ConfigureAwait(false);
         return new ChatResponse(new ChatMessage(ChatRole.Assistant, text));
     }
 
@@ -36,7 +48,10 @@ internal sealed class FakeChatClient : IChatClient
         var list = messages.ToList();
         Requests.Add(list);
         RequestOptions.Add(options);
-        var text = await Handler(list, options, cancellationToken).ConfigureAwait(false);
+        StreamingRequests.Add(list);
+        StreamingOptions.Add(options);
+        var handler = StreamingHandler ?? Handler;
+        var text = await handler(list, options, cancellationToken).ConfigureAwait(false);
         yield return new ChatResponseUpdate(ChatRole.Assistant, text);
     }
 

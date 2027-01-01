@@ -7,6 +7,11 @@ public enum AgentStreamEventKind
     ToolResult,
     Error,
     Status,
+    QaSources,
 }
 
-public sealed record AgentStreamEvent(AgentStreamEventKind Kind, string Text, string? ToolName = null);
+public sealed record AgentStreamEvent(
+    AgentStreamEventKind Kind,
+    string Text,
+    string? ToolName = null,
+    IReadOnlyList<KnowledgeQaSource>? Sources = null);

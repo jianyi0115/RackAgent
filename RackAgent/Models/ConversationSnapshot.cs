@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace RackAgent.Models;
 
 public sealed class ConversationSnapshot
@@ -16,4 +18,7 @@ public sealed class PersistedMessage
     public string Text { get; set; } = string.Empty;
 
     public DateTimeOffset Timestamp { get; set; } = DateTimeOffset.Now;
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<KnowledgeQaSource>? Sources { get; set; }
 }

@@ -1,8 +1,11 @@
 using System.Text.Json;
-using RackAgent.Models;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using RackAgent.KnowledgeQa;
+using RackAgent.KnowledgeQa.Prompts;
+using RackAgent.KnowledgeQa.Retrieval;
+using RackAgent.Models;
 
 namespace RackAgent.Services;
 
@@ -11,13 +14,13 @@ public sealed class AgentService : IAgentService
     private readonly IAgentFactory _factory;
     private readonly ILogger<AgentService> _logger;
 
-    private AIAgent? _agent;
-    private AgentSession? _session;
+    private AgentRuntime? _runtime;
     private AppSettings _settings = new();
     private ChatOptions _runOptions = new();
     private bool _isRunning;
     private string? _lastError;
     private string? _lastSessionJson;
+    private readonly List<string> _recentUserInputs = new();
 
     public AgentService(IAgentFactory factory, ILogger<AgentService> logger)
     {
@@ -62,18 +65,18 @@ public sealed class AgentService : IAgentService
         }
     }
 
-    public bool IsAgentReady => _agent != null && _session != null;
+    public bool IsAgentReady => _runtime is not null;
 
     public bool IsRunning => _isRunning;
 
     public async Task ApplySettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
-        if (_agent is not null && _session is not null)
+        if (_runtime is not null)
         {
             try
             {
-                var previous = await _agent.SerializeSessionAsync(
-                    _session,
+                var previous = await _runtime.Agent.SerializeSessionAsync(
+                    _runtime.Session,
                     AgentAbstractionsJsonUtilities.DefaultOptions,
                     cancellationToken);
                 _lastSessionJson = previous.GetRawText();
@@ -95,14 +98,14 @@ public sealed class AgentService : IAgentService
 
         try
         {
-            var (agent, session) = await _factory.CreateAsync(_settings, cancellationToken);
+            var runtime = await _factory.CreateAsync(_settings, cancellationToken);
 
             if (!string.IsNullOrWhiteSpace(_lastSessionJson))
             {
                 try
                 {
                     var element = JsonDocument.Parse(_lastSessionJson).RootElement.Clone();
-                    session = await agent.DeserializeSessionAsync(
+                    runtime.Session = await runtime.Agent.DeserializeSessionAsync(
                         element,
                         AgentAbstractionsJsonUtilities.DefaultOptions,
                         cancellationToken);
@@ -113,14 +116,12 @@ public sealed class AgentService : IAgentService
                 }
             }
 
-            _agent = agent;
-            _session = session;
+            _runtime = runtime;
             _lastError = null;
         }
         catch (Exception ex)
         {
-            _agent = null;
-            _session = null;
+            _runtime = null;
             _lastError = ex.Message;
             _logger.LogWarning(ex, "Agent 构建失败");
         }
@@ -130,10 +131,11 @@ public sealed class AgentService : IAgentService
 
     public async Task ResetSessionAsync(CancellationToken cancellationToken = default)
     {
+        _recentUserInputs.Clear();
         _lastSessionJson = null;
-        if (_agent is not null)
+        if (_runtime is not null)
         {
-            _session = await _agent.CreateSessionAsync(cancellationToken);
+            _runtime.Session = await _runtime.Agent.CreateSessionAsync(cancellationToken);
         }
 
         RaiseChanged();
@@ -141,15 +143,15 @@ public sealed class AgentService : IAgentService
 
     public async Task<string?> ExportSessionAsync(CancellationToken cancellationToken = default)
     {
-        if (_agent is null || _session is null)
+        if (_runtime is null)
         {
             return _lastSessionJson;
         }
 
         try
         {
-            var json = await _agent.SerializeSessionAsync(
-                _session,
+            var json = await _runtime.Agent.SerializeSessionAsync(
+                _runtime.Session,
                 AgentAbstractionsJsonUtilities.DefaultOptions,
                 cancellationToken);
             _lastSessionJson = json.GetRawText();
@@ -164,7 +166,8 @@ public sealed class AgentService : IAgentService
 
     public async Task RestoreSessionAsync(string? sessionJson, CancellationToken cancellationToken = default)
     {
-        if (string.IsNullOrWhiteSpace(sessionJson) || _agent is null)
+        _recentUserInputs.Clear();
+        if (string.IsNullOrWhiteSpace(sessionJson) || _runtime is null)
         {
             _lastSessionJson = sessionJson;
             RaiseChanged();
@@ -174,7 +177,7 @@ public sealed class AgentService : IAgentService
         try
         {
             var element = JsonDocument.Parse(sessionJson).RootElement.Clone();
-            _session = await _agent.DeserializeSessionAsync(
+            _runtime.Session = await _runtime.Agent.DeserializeSessionAsync(
                 element,
                 AgentAbstractionsJsonUtilities.DefaultOptions,
                 cancellationToken);
@@ -191,6 +194,7 @@ public sealed class AgentService : IAgentService
 
     public Task SwitchConversationAsync(string? sessionJson, CancellationToken cancellationToken = default)
     {
+        _recentUserInputs.Clear();
         return string.IsNullOrWhiteSpace(sessionJson)
             ? ResetSessionAsync(cancellationToken)
             : RestoreSessionAsync(sessionJson, cancellationToken);
@@ -198,7 +202,8 @@ public sealed class AgentService : IAgentService
 
     public async Task SendAsync(string input, IProgress<AgentStreamEvent> progress, CancellationToken cancellationToken)
     {
-        if (_agent is null || _session is null)
+        var runtime = _runtime;
+        if (runtime is null)
         {
             progress.Report(new AgentStreamEvent(
                 AgentStreamEventKind.Error,
@@ -212,31 +217,17 @@ public sealed class AgentService : IAgentService
         RaiseChanged();
 
         var runOptions = new ChatClientAgentRunOptions(_runOptions.Clone());
+        var qa = runtime.KnowledgeQa;
 
         try
         {
-            await foreach (var update in _agent.RunStreamingAsync(input, _session, runOptions, cancellationToken))
+            if (qa is not null)
             {
-                if (!string.IsNullOrEmpty(update.Text))
-                {
-                    progress.Report(new AgentStreamEvent(AgentStreamEventKind.AssistantText, update.Text));
-                }
-
-                foreach (var content in update.Contents)
-                {
-                    if (content is FunctionCallContent functionCall)
-                    {
-                        progress.Report(new AgentStreamEvent(AgentStreamEventKind.ToolCall, string.Empty, functionCall.Name));
-                    }
-                    else if (content is FunctionResultContent functionResult)
-                    {
-                        progress.Report(new AgentStreamEvent(
-                            AgentStreamEventKind.ToolResult,
-                            functionResult.Result?.ToString() ?? string.Empty,
-                            null));
-                    }
-                }
+                await SendKnowledgeQaAsync(runtime, qa, input, progress, runOptions, cancellationToken);
+                return;
             }
+
+            await StreamAgentUpdatesAsync(runtime.Agent, runtime.Session, input, runOptions, progress, cancellationToken);
         }
         catch (OperationCanceledException)
         {
@@ -244,13 +235,130 @@ public sealed class AgentService : IAgentService
         }
         catch (Exception ex)
         {
+            if (qa is not null)
+            {
+                qa.ClearEvidence();
+            }
+
             _logger.LogError(ex, "运行失败");
             progress.Report(new AgentStreamEvent(AgentStreamEventKind.Error, ex.Message));
         }
         finally
         {
+            if (qa is not null)
+            {
+                qa.ClearEvidence();
+            }
+
             _isRunning = false;
             RaiseChanged();
+        }
+    }
+
+    private async Task SendKnowledgeQaAsync(
+        AgentRuntime runtime,
+        KnowledgeQaRuntime qa,
+        string input,
+        IProgress<AgentStreamEvent> progress,
+        ChatClientAgentRunOptions runOptions,
+        CancellationToken cancellationToken)
+    {
+        progress.Report(new AgentStreamEvent(AgentStreamEventKind.Status, "正在检索知识库…"));
+
+        var query = QaQueryBuilder.Build(input, _recentUserInputs, qa.RecentTurns);
+        _recentUserInputs.Add(input);
+        if (_recentUserInputs.Count > 2)
+        {
+            _recentUserInputs.RemoveAt(0);
+        }
+
+        KnowledgeQaRetrieval retrieval;
+        try
+        {
+            retrieval = await qa.RetrieveAsync(query, cancellationToken);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "知识库检索失败");
+            var message = ex is KnowledgeQaRetrievalException
+                ? ex.Message
+                : $"知识库检索失败：{ex.Message}";
+            progress.Report(new AgentStreamEvent(AgentStreamEventKind.Error, message));
+            return;
+        }
+
+        if (retrieval.Sources.Count == 0)
+        {
+            // 零命中确定性拒答：不调用生成模型、不调用任何工具
+            var libraryEmpty = !qa.HasAnyReadyDocument();
+            progress.Report(new AgentStreamEvent(
+                AgentStreamEventKind.AssistantText,
+                KnowledgeQaPrompts.BuildNoEvidence(libraryEmpty)));
+            return;
+        }
+
+        qa.SetEvidence(retrieval.Sources);
+        var streamCompleted = false;
+        try
+        {
+            await StreamAgentUpdatesAsync(
+                runtime.Agent,
+                runtime.Session,
+                input,
+                runOptions,
+                progress,
+                cancellationToken);
+            streamCompleted = true;
+        }
+        finally
+        {
+            qa.ClearEvidence();
+        }
+
+        if (streamCompleted)
+        {
+            var displaySources = retrieval.Sources.Select(qa.ToDisplaySource).ToList();
+            progress.Report(new AgentStreamEvent(
+                AgentStreamEventKind.QaSources,
+                string.Empty,
+                null,
+                displaySources));
+        }
+    }
+
+    private static async Task StreamAgentUpdatesAsync(
+        AIAgent agent,
+        AgentSession session,
+        string input,
+        ChatClientAgentRunOptions runOptions,
+        IProgress<AgentStreamEvent> progress,
+        CancellationToken cancellationToken)
+    {
+        await foreach (var update in agent.RunStreamingAsync(input, session, runOptions, cancellationToken))
+        {
+            if (!string.IsNullOrEmpty(update.Text))
+            {
+                progress.Report(new AgentStreamEvent(AgentStreamEventKind.AssistantText, update.Text));
+            }
+
+            foreach (var content in update.Contents)
+            {
+                if (content is FunctionCallContent functionCall)
+                {
+                    progress.Report(new AgentStreamEvent(AgentStreamEventKind.ToolCall, string.Empty, functionCall.Name));
+                }
+                else if (content is FunctionResultContent functionResult)
+                {
+                    progress.Report(new AgentStreamEvent(
+                        AgentStreamEventKind.ToolResult,
+                        functionResult.Result?.ToString() ?? string.Empty,
+                        null));
+                }
+            }
         }
     }
 

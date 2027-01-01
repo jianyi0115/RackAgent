@@ -24,6 +24,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\RackAgent.KnowledgeQa\RackAgent.KnowledgeQa.csproj" />
     <ProjectReference Include="..\RackAgent.Abstractions\RackAgent.Abstractions.csproj" />
     <ProjectReference Include="..\RackAgent.Tools.Time\RackAgent.Tools.Time.csproj" />
     <ProjectReference Include="..\RackAgent.Tools.Math\RackAgent.Tools.Math.csproj" />

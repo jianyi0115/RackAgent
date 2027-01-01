@@ -1,5 +1,8 @@
 using System.Windows;
 using System.Windows.Threading;
+using RackAgent.KnowledgeQa;
+using RackAgent.KnowledgeQa.Ingestion;
+using RackAgent.KnowledgeQa.Retrieval;
 using RackAgent.Services;
 using RackAgent.ViewModels;
 using RackAgent.Views;
@@ -51,6 +54,11 @@ public partial class App : Application
         builder.Services.AddSingleton<IModelCatalogService, ModelCatalogService>();
         builder.Services.AddSingleton<IChatClientFactory, OpenAICompatibleChatClientFactory>();
         builder.Services.AddSingleton<IChatClientFactory, OpenAIResponsesChatClientFactory>();
+        builder.Services.AddSingleton<KnowledgeQaEngine>();
+        builder.Services.AddSingleton<KnowledgeQaRuntimeFactory>();
+        builder.Services.AddSingleton<IKnowledgeQaIngestor, KnowledgeQaIngestor>();
+        builder.Services.AddSingleton<IKnowledgeQaLibrary, KnowledgeQaLibrary>();
+        builder.Services.AddSingleton<IKnowledgeQaRetriever, KnowledgeQaRetriever>();
         builder.Services.AddSingleton<IAgentFactory, AgentFactory>();
         builder.Services.AddSingleton<IAgentService, AgentService>();
         builder.Services.AddSingleton<IDialogService, DialogService>();
@@ -63,6 +71,28 @@ public partial class App : Application
 
         var settingsStore = _host.Services.GetRequiredService<ISettingsStore>();
         var settings = settingsStore.Load();
+
+        var qaRuntimeFactory = _host.Services.GetRequiredService<KnowledgeQaRuntimeFactory>();
+        qaRuntimeFactory.ApplyOptions(settings.KnowledgeQa);
+        if (settings.KnowledgeQa.Enabled)
+        {
+            try
+            {
+                var qaLibrary = _host.Services.GetRequiredService<IKnowledgeQaLibrary>();
+                if (qaLibrary is KnowledgeQaLibrary library)
+                {
+                    await library.InitializeAsync();
+                }
+
+                qaRuntimeFactory.SetInitializationError(null);
+            }
+            catch (Exception ex)
+            {
+                var startupLogger = _host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("RackAgent.Startup");
+                startupLogger.LogError(ex, "知识库初始化失败");
+                qaRuntimeFactory.SetInitializationError($"知识库初始化失败：{ex.Message}");
+            }
+        }
 
         var catalog = _host.Services.GetRequiredService<IToolSetCatalog>();
         var definitions = catalog.Resolve(settings);

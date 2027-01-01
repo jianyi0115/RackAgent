@@ -1,0 +1,436 @@
+using System.IO;
+using System.Text.Json;
+using Microsoft.Agents.AI;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+using RackAgent.KnowledgeQa;
+using RackAgent.KnowledgeQa.Ingestion;
+using RackAgent.KnowledgeQa.Prompts;
+using RackAgent.KnowledgeQa.Retrieval;
+using RackAgent.Models;
+using RackAgent.Services;
+using Xunit;
+
+namespace RackAgent.Tests;
+
+public sealed class KnowledgeQaAgentIntegrationTests
+{
+    private const string KnowledgeEnv = "RackAGENT_KNOWLEDGE_DIR";
+    private const string DataEnv = "RackAGENT_DATA_DIR";
+    private const string SecretEvidence = "EVIDENCE-UNIQUE-SECRET-123";
+
+    private const string TwoPageTreeJson =
+        """
+        {"roots":[{"title":"手册","summary":"整本手册","locator":{"start":1,"end":2},
+          "children":[
+            {"title":"第一章 零点校准","summary":"零点校准步骤","locator":{"start":1,"end":1},"children":[]},
+            {"title":"第二章 日常维护","summary":"日常维护","locator":{"start":2,"end":2},"children":[]}
+          ]}]}
+        """;
+
+    private sealed class Harness : IDisposable
+    {
+        private readonly string _root = TestPaths.CreateTempDirectory("agentqa");
+        private readonly string _data;
+
+        public Harness(bool seedDocument = true, bool reasoningModel = false, int recentTurns = 0)
+        {
+            _data = Path.Combine(_root, "data");
+            Directory.CreateDirectory(_data);
+            Environment.SetEnvironmentVariable(KnowledgeEnv, Path.Combine(_root, "knowledge"));
+            Environment.SetEnvironmentVariable(DataEnv, _data);
+
+            Engine = new KnowledgeQaEngine(new KnowledgeQaEngineOptions(), null);
+            if (seedDocument)
+            {
+                SeedAsync(reasoningModel).GetAwaiter().GetResult();
+            }
+
+            ChatClient = CreateNavigationAndAnswerClient();
+            ChatClientFactory = new FakeChatClientFactory(ChatClient);
+            RuntimeFactory = new KnowledgeQaRuntimeFactory(Engine, NullLoggerFactory.Instance);
+            ToolRegistry = new FakeToolRegistry(CreateTool());
+            Confirmation = new FakeConfirmation();
+            AgentFactory = new AgentFactory(
+                new IChatClientFactory[] { ChatClientFactory },
+                ToolRegistry,
+                Confirmation,
+                RuntimeFactory,
+                NullLoggerFactory.Instance,
+                NullLogger<AgentFactory>.Instance);
+            AgentService = new AgentService(AgentFactory, NullLogger<AgentService>.Instance);
+            Settings = CreateSettings(reasoningModel, recentTurns);
+        }
+
+        public KnowledgeQaEngine Engine { get; }
+
+        public FakeChatClient ChatClient { get; set; }
+
+        public FakeChatClientFactory ChatClientFactory { get; }
+
+        public KnowledgeQaRuntimeFactory RuntimeFactory { get; }
+
+        public FakeToolRegistry ToolRegistry { get; }
+
+        public FakeConfirmation Confirmation { get; }
+
+        public AgentFactory AgentFactory { get; }
+
+        public AgentService AgentService { get; }
+
+        public AppSettings Settings { get; }
+
+        private static AIFunction CreateTool() =>
+            AIFunctionFactory.Create((Func<string, string>)(input => "tool:" + input), "dummy_tool");
+
+        private static AppSettings CreateSettings(bool reasoningModel, int recentTurns) => new()
+        {
+            DefaultModel = new ModelReference { ProviderId = "p", ModelId = reasoningModel ? "o3-mini" : "m" },
+            Providers =
+            {
+                new ModelProviderConfig
+                {
+                    Id = "p",
+                    Name = "P",
+                    Kind = ProviderKinds.OpenAiCompatible,
+                    BaseUrl = "http://localhost/v1",
+                    Models = { new ModelConfig { Id = reasoningModel ? "o3-mini" : "m" } },
+                },
+            },
+            SystemPrompt = "普通模式系统提示词",
+            Temperature = 0.5f,
+            MaxOutputTokens = 512,
+            KnowledgeQa = new KnowledgeQaOptions
+            {
+                Enabled = true,
+                StorageType = "json",
+                TopKChapters = 3,
+                MaxNavigationDepth = 3,
+                RecentTurns = recentTurns,
+            },
+        };
+
+        private async Task SeedAsync(bool reasoningModel)
+        {
+            var pdfPath = Path.Combine(_root, "manual.pdf");
+            File.WriteAllText(pdfPath, TestFixtures.CreateTextPdf(
+                $"Pump E102 zero calibration {SecretEvidence} complete procedure steps.",
+                "Maintenance daily check SENTINEL-B complete procedure."));
+            var treeClient = new FakeChatClient((messages, _, _) =>
+            {
+                var user = messages.LastOrDefault()?.Text ?? string.Empty;
+                if (user.Contains("生成层级目录树", StringComparison.Ordinal))
+                {
+                    return Task.FromResult(TwoPageTreeJson);
+                }
+
+                return Task.FromResult("answer");
+            });
+            var previous = Engine.Options;
+            Engine.Options = new KnowledgeQaEngineOptions();
+            Engine.ChatClient = treeClient;
+            await new KnowledgeQaIngestor(Engine).ImportAsync(
+                new KnowledgeQaImportRequest(pdfPath, "操作手册", "校准模块", null, "1.0"),
+                null);
+            Engine.Options = previous;
+        }
+
+        private static FakeChatClient CreateNavigationAndAnswerClient()
+        {
+            return new FakeChatClient
+            {
+                ResponseHandler = (messages, _, _) =>
+                {
+                    var prompt = messages.LastOrDefault()?.Text ?? string.Empty;
+                    if (prompt.Contains("问题：无关问题", StringComparison.Ordinal))
+                    {
+                        return Task.FromResult("""{"drillDown":[],"answerNodes":[],"reason":"无相关章节"}""");
+                    }
+
+                    if (prompt.Contains("\"nodeId\":\"n0002\"", StringComparison.Ordinal))
+                    {
+                        return Task.FromResult("""{"drillDown":[],"answerNodes":["n0002"],"reason":"命中零点校准"}""");
+                    }
+
+                    return Task.FromResult("""{"drillDown":["n0001"],"answerNodes":[],"reason":"查看目录"}""");
+                },
+                StreamingHandler = (_, _, _) => Task.FromResult("根据资料 [1]，先检查电源并执行零点校准。"),
+            };
+        }
+
+        public void Dispose()
+        {
+            Environment.SetEnvironmentVariable(KnowledgeEnv, null);
+            Environment.SetEnvironmentVariable(DataEnv, null);
+            TestPaths.TryDelete(_root);
+        }
+    }
+
+    private sealed class FakeChatClientFactory(IChatClient client) : IChatClientFactory
+    {
+        public ProviderKind Kind => ProviderKind.OpenAICompatible;
+
+        public Task<IChatClient> CreateAsync(
+            ModelProviderConfig provider,
+            ModelConfig model,
+            CancellationToken cancellationToken = default) => Task.FromResult(client);
+    }
+
+    private sealed class FakeToolRegistry(AIFunction function) : IToolSetRegistry
+    {
+        private readonly ToolSetDescriptor _descriptor = new()
+        {
+            Id = "test.set",
+            AssemblyName = "test",
+            DisplayName = "测试工具集",
+            Enabled = true,
+            RequireConfirmation = false,
+            Status = ToolSetStatus.Loaded,
+            Tools = new[] { new ToolInfo("dummy_tool", "dummy") },
+            Functions = new[] { function },
+        };
+
+        public IReadOnlyList<ToolSetDescriptor> ToolSets => new[] { _descriptor };
+
+        public event EventHandler? Changed { add { } remove { } }
+
+        public void Load(IEnumerable<ToolSetDescriptor> sets)
+        {
+        }
+
+        public void SetEnabled(string id, bool enabled)
+        {
+        }
+
+        public void SetRequireConfirmation(string id, bool requireConfirmation)
+        {
+        }
+
+        public IReadOnlyList<AIFunction> GetEnabledTools() => new[] { function };
+    }
+
+    private sealed class FakeConfirmation : IToolConfirmationService
+    {
+        public Task<bool> ConfirmAsync(string toolName, string argumentsSummary, CancellationToken cancellationToken) =>
+            Task.FromResult(true);
+    }
+
+    private sealed class SyncProgress<T>(Action<T> report) : IProgress<T>
+    {
+        public void Report(T value) => report(value);
+    }
+
+    private static Task<List<AgentStreamEvent>> SendAsync(AgentService service, string input)
+    {
+        var events = new List<AgentStreamEvent>();
+        return SendCoreAsync();
+
+        async Task<List<AgentStreamEvent>> SendCoreAsync()
+        {
+            await service.SendAsync(input, new SyncProgress<AgentStreamEvent>(events.Add), CancellationToken.None);
+            return events;
+        }
+    }
+
+    private static string JoinMessageTexts(IEnumerable<ChatMessage> messages) =>
+        string.Join("\n", messages.Select(message => message.Text ?? string.Empty));
+
+    private static int CountOccurrences(string text, string value)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(value, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += value.Length;
+        }
+
+        return count;
+    }
+
+    [Fact]
+    public async Task QaSend_Hit_InjectsEvidenceInStreamOnly_EmitsSources_SessionJsonClean_SecondRoundCurrentEvidenceOnly()
+    {
+        using var harness = new Harness();
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        Assert.True(harness.AgentService.IsAgentReady);
+
+        var events = await SendAsync(harness.AgentService, "零点校准");
+
+        Assert.Contains(events, e => e.Kind == AgentStreamEventKind.Status && e.Text.Contains("正在检索知识库"));
+        Assert.Contains(events, e => e.Kind == AgentStreamEventKind.AssistantText && e.Text.Contains("资料 [1]"));
+        var sourceEvent = Assert.Single(events, e => e.Kind == AgentStreamEventKind.QaSources);
+        var source = Assert.Single(sourceEvent.Sources!);
+        Assert.Equal(1, source.Rank);
+        Assert.Equal("操作手册", source.DocTitle);
+        Assert.Equal("手册 > 第一章 零点校准", source.SectionPath);
+        Assert.Equal("page", source.LocatorKind);
+        Assert.Equal(1, source.LocatorStart);
+        Assert.Equal(1, source.LocatorEnd);
+        Assert.Equal("第 1 页", source.LocatorText);
+
+        // 生成请求只发原始用户输入 + 证据注入消息；模型看到 [资料 1] 与父块全文
+        Assert.Single(harness.ChatClient.StreamingRequests);
+        var firstStreaming = harness.ChatClient.StreamingRequests[0];
+        var joined = JoinMessageTexts(firstStreaming);
+        Assert.Contains("[资料 1]", joined);
+        Assert.Contains(SecretEvidence, joined);
+        Assert.Contains("零点校准", joined);
+        Assert.Equal(1, CountOccurrences(joined, SecretEvidence));
+        var firstOptions = harness.ChatClient.StreamingOptions.Last();
+        Assert.NotNull(firstOptions);
+        Assert.Contains("只能使用本轮提供的【参考资料】", firstOptions!.Instructions);
+        Assert.True(firstOptions.Tools is null || firstOptions.Tools.Count == 0);
+        // 普通模式的系统提示词在 QA 模式不生效
+        Assert.DoesNotContain("普通模式系统提示词", firstOptions.Instructions ?? string.Empty);
+
+        // SessionJson 不包含证据全文/注入文本
+        var session1 = await harness.AgentService.ExportSessionAsync();
+        Assert.NotNull(session1);
+        Assert.DoesNotContain(SecretEvidence, session1);
+        Assert.DoesNotContain("[资料 1]", session1);
+        Assert.Contains("零点校准", session1);
+
+        // 导航只在本轮预检调用 2 次（根->叶子），TextSearchProvider 不触发第二次导航
+        var navCallsAfterFirst = harness.ChatClient.ResponseRequests.Count;
+        Assert.Equal(2, navCallsAfterFirst);
+
+        // 第二轮：发给 fake client 的上下文只含当前一份证据，不包含上一轮证据副本
+        var events2 = await SendAsync(harness.AgentService, "零点校准");
+        Assert.Single(events2, e => e.Kind == AgentStreamEventKind.QaSources);
+        Assert.Equal(2, harness.ChatClient.StreamingRequests.Count);
+        Assert.Equal(navCallsAfterFirst + 2, harness.ChatClient.ResponseRequests.Count);
+
+        var secondStreaming = harness.ChatClient.StreamingRequests[1];
+        var secondJoined = JoinMessageTexts(secondStreaming);
+        Assert.Equal(1, CountOccurrences(secondJoined, SecretEvidence));
+        Assert.Contains("根据资料 [1]，先检查电源并执行零点校准。", secondJoined);
+        Assert.Equal(1, secondStreaming.Count(m => m.Text?.Contains("零点校准", StringComparison.Ordinal) == true &&
+                                                    m.Text?.Contains("[资料 1]", StringComparison.Ordinal) == true));
+
+        var session2 = await harness.AgentService.ExportSessionAsync();
+        Assert.NotNull(session2);
+        Assert.DoesNotContain(SecretEvidence, session2);
+    }
+
+    [Fact]
+    public async Task QaZeroHit_NoGenerationAndNoSessionChange_FixedRefusal()
+    {
+        using var harness = new Harness();
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        var sessionBefore = await harness.AgentService.ExportSessionAsync();
+
+        var events = await SendAsync(harness.AgentService, "无关问题");
+
+        Assert.DoesNotContain(events, e => e.Kind == AgentStreamEventKind.QaSources);
+        Assert.DoesNotContain(events, e => e.Kind == AgentStreamEventKind.Error);
+        var refusal = Assert.Single(events, e => e.Kind == AgentStreamEventKind.AssistantText);
+        Assert.Equal(KnowledgeQaPrompts.NoEvidence, refusal.Text);
+        Assert.DoesNotContain(KnowledgeQaPrompts.EmptyLibraryHint, refusal.Text);
+
+        Assert.Empty(harness.ChatClient.StreamingRequests);
+        Assert.Empty(harness.ChatClient.StreamingOptions);
+        Assert.Single(harness.ChatClient.ResponseRequests); // 仅一次导航判定空选择
+
+        var sessionAfter = await harness.AgentService.ExportSessionAsync();
+        Assert.Equal(sessionBefore, sessionAfter);
+    }
+
+    [Fact]
+    public async Task QaEmptyLibrary_RefusalIncludesImportHint_NoModelCalls()
+    {
+        using var harness = new Harness(seedDocument: false);
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+
+        var events = await SendAsync(harness.AgentService, "任意问题");
+
+        var refusal = Assert.Single(events, e => e.Kind == AgentStreamEventKind.AssistantText);
+        Assert.Contains(KnowledgeQaPrompts.NoEvidence, refusal.Text);
+        Assert.Contains(KnowledgeQaPrompts.EmptyLibraryHint, refusal.Text);
+        Assert.Empty(harness.ChatClient.Requests);
+        Assert.True(harness.AgentService.IsAgentReady);
+    }
+
+    [Fact]
+    public async Task QaNetworkError_ReportsErrorAndDoesNotGenerate()
+    {
+        using var harness = new Harness();
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        harness.ChatClient.ResponseHandler = (_, _, _) => throw new InvalidOperationException("network down");
+
+        var events = await SendAsync(harness.AgentService, "零点校准");
+
+        var error = Assert.Single(events, e => e.Kind == AgentStreamEventKind.Error);
+        Assert.Contains("知识库检索失败", error.Text);
+        Assert.Contains("network down", error.Text);
+        Assert.DoesNotContain(events, e => e.Kind == AgentStreamEventKind.AssistantText);
+        Assert.DoesNotContain(events, e => e.Kind == AgentStreamEventKind.QaSources);
+        Assert.Empty(harness.ChatClient.StreamingRequests);
+    }
+
+    [Fact]
+    public async Task QaMode_NoTools_NormalModeStillMountsTools()
+    {
+        using var harness = new Harness();
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        await SendAsync(harness.AgentService, "零点校准");
+
+        var qaOptions = harness.ChatClient.StreamingOptions.Last();
+        Assert.NotNull(qaOptions);
+        Assert.True(qaOptions!.Tools is null || qaOptions.Tools.Count == 0);
+
+        var normalSettings = harness.Settings.Clone();
+        normalSettings.KnowledgeQa.Enabled = false;
+        await harness.AgentService.ApplySettingsAsync(normalSettings);
+        Assert.True(harness.AgentService.IsAgentReady);
+
+        await SendAsync(harness.AgentService, "普通问题");
+        var normalOptions = harness.ChatClient.StreamingOptions.Last();
+        Assert.NotNull(normalOptions);
+        Assert.NotNull(normalOptions!.Tools);
+        Assert.Contains(normalOptions.Tools!, tool => tool.Name == "dummy_tool");
+        Assert.Contains("普通模式系统提示词", normalOptions.Instructions ?? string.Empty);
+    }
+
+    [Fact]
+    public async Task QaSampling_RespectsModelCapabilities_DoesNotHardcodeTemperature()
+    {
+        using var normalHarness = new Harness(reasoningModel: false);
+        await normalHarness.AgentService.ApplySettingsAsync(normalHarness.Settings);
+        await SendAsync(normalHarness.AgentService, "零点校准");
+        Assert.Equal(0.5f, normalHarness.ChatClient.StreamingOptions.Last()!.Temperature);
+
+        using var reasoningHarness = new Harness(reasoningModel: true);
+        await reasoningHarness.AgentService.ApplySettingsAsync(reasoningHarness.Settings);
+        await SendAsync(reasoningHarness.AgentService, "零点校准");
+        Assert.Null(reasoningHarness.ChatClient.StreamingOptions.Last()!.Temperature);
+    }
+
+    [Fact]
+    public async Task QaRecentTurns_UsesPreviousZeroHitQuestionInRetrievalQuery_AndBufferClearedOnSwitch()
+    {
+        using var harness = new Harness(recentTurns: 1);
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+
+        await SendAsync(harness.AgentService, "无关问题");
+        await SendAsync(harness.AgentService, "零点校准");
+
+        var navPrompts = harness.ChatClient.ResponseRequests
+            .Select(request => request.LastOrDefault()?.Text ?? string.Empty)
+            .ToList();
+        Assert.Contains(navPrompts, prompt =>
+            prompt.Contains("最近相关追问", StringComparison.Ordinal) &&
+            prompt.Contains("无关问题", StringComparison.Ordinal) &&
+            prompt.Contains("零点校准", StringComparison.Ordinal));
+
+        // 关闭设置/切换会话后清空最近提问缓冲
+        await harness.AgentService.SwitchConversationAsync(null);
+        var countBefore = harness.ChatClient.ResponseRequests.Count;
+        await SendAsync(harness.AgentService, "零点校准");
+        var newPrompts = harness.ChatClient.ResponseRequests.Skip(countBefore)
+            .Select(request => request.LastOrDefault()?.Text ?? string.Empty)
+            .ToList();
+        Assert.NotEmpty(newPrompts);
+        Assert.All(newPrompts, prompt => Assert.DoesNotContain("最近相关追问", prompt));
+    }
+}

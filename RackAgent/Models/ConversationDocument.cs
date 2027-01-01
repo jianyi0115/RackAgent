@@ -3,7 +3,7 @@ namespace RackAgent.Models;
 /// <summary>单个会话的完整内容（存在 <c>conversations/&lt;id&gt;.json</c>）。</summary>
 public sealed class ConversationDocument
 {
-    public int Version { get; set; } = 1;
+    public int Version { get; set; } = 2;
 
     public required string Id { get; set; }
 
