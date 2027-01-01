@@ -468,6 +468,16 @@
                         <TextBlock Text="开启后所有对话按知识库证据回答；通用工具与通用系统提示词不生效。保存后重建 Agent，历史消息保留。"
                                    FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,16" />
 
+                        <TextBlock Text="存储类型" Style="{StaticResource FieldRackelStyle}" />
+                        <ComboBox ItemsSource="{Binding StorageTypeOptions}"
+                                  DisplayMemberPath="Label"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding KnowledgeQaStorageType, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  Padding="6"
+                                  Margin="0,0,0,6" />
+                        <TextBlock Text="json：仅 JSON 基础层；sqlite：JSON + SQLite 派生索引；sqlite_bm25：SQLite + FTS5 文档级 BM25 初筛（需 SQLite 支持 FTS5）。保存后会按新存储类型自动重建或移除派生索引。"
+                                   FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,16" />
+
                         <TextBlock Text="当前知识库状态" Style="{StaticResource FieldRackelStyle}" />
                         <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"
                                 CornerRadius="8" Padding="12" Margin="0,0,0,16">
@@ -491,7 +501,7 @@
                                     Command="{Binding ReindexKnowledgeQaCommand}" />
                         </StackPanel>
 
-                        <TextBlock Text="高级参数（TopKChapters、MaxCandidateDocs、MaxNavigationDepth、MaxNodesPerLevel、RecentTurns、MinImageSide、RenderPageImages、StorageType、CaptionModel、ModuleFilter）可在 settings.json 中调整；保存时会保留这些值并校验。"
+                        <TextBlock Text="其余高级参数（TopKChapters、MaxCandidateDocs、MaxNavigationDepth、MaxNodesPerLevel、RecentTurns、MinImageSide、RenderPageImages、CaptionModel、ModuleFilter）可在 settings.json 中调整；保存时会保留这些值并校验。"
                                    FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
                     </StackPanel>
                 </ScrollViewer>

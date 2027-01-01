@@ -11,6 +11,8 @@ using RackAgent.Services;
 
 namespace RackAgent.ViewModels;
 
+public sealed record KnowledgeStorageTypeOption(string Value, string Label);
+
 public partial class SettingsViewModel : ObservableObject
 {
     private readonly ISettingsStore _settingsStore;
@@ -69,8 +71,15 @@ public partial class SettingsViewModel : ObservableObject
     [ObservableProperty]
     private string knowledgeQaPath = string.Empty;
 
+    public IReadOnlyList<KnowledgeStorageTypeOption> StorageTypeOptions { get; } = new[]
+    {
+        new KnowledgeStorageTypeOption(KnowledgeQaOptions.StorageJson, "json（仅 JSON 基础层）"),
+        new KnowledgeStorageTypeOption(KnowledgeQaOptions.StorageSqlite, "sqlite（JSON + SQLite 索引）"),
+        new KnowledgeStorageTypeOption(KnowledgeQaOptions.StorageSqliteBm25, "sqlite_bm25（JSON + SQLite + FTS5 BM25）"),
+    };
+
     [ObservableProperty]
-    private string knowledgeQaStorageType = "json";
+    private string knowledgeQaStorageType = KnowledgeQaOptions.StorageJson;
 
     [ObservableProperty]
     private string knowledgeQaStatusSummary = string.Empty;
@@ -94,6 +103,7 @@ public partial class SettingsViewModel : ObservableObject
         StatusMessage = string.Empty;
         _knowledgeQa = settings.KnowledgeQa.Clone();
         KnowledgeQaEnabled = _knowledgeQa.Enabled;
+        KnowledgeQaStorageType = _knowledgeQa.StorageType;
         RefreshKnowledgeQaStatus();
 
         _loadedProviderIds.Clear();
@@ -311,6 +321,7 @@ public partial class SettingsViewModel : ObservableObject
 
         var knowledgeQa = _knowledgeQa.Clone();
         knowledgeQa.Enabled = KnowledgeQaEnabled;
+        knowledgeQa.StorageType = KnowledgeQaStorageType;
         knowledgeQa.Normalize();
         var knowledgeQaError = knowledgeQa.Validate();
         if (knowledgeQaError is not null)
@@ -343,6 +354,7 @@ public partial class SettingsViewModel : ObservableObject
 
         _settingsStore.Save(settings);
         _knowledgeQa = knowledgeQa;
+        KnowledgeQaStorageType = knowledgeQa.StorageType;
 
         foreach (var item in ToolSets)
         {
@@ -350,7 +362,6 @@ public partial class SettingsViewModel : ObservableObject
             _toolSetRegistry.SetRequireConfirmation(item.Id, item.RequireConfirmation);
         }
 
-        _knowledgeQa = knowledgeQa;
         await _agentService.ApplySettingsAsync(settings);
         if (!_agentService.IsAgentReady)
         {
@@ -405,7 +416,6 @@ public partial class SettingsViewModel : ObservableObject
     private void RefreshKnowledgeQaStatus()
     {
         KnowledgeQaPath = KnowledgeQaPaths.Root;
-        KnowledgeQaStorageType = _knowledgeQa.StorageType;
         var documentText = "0 活动 · 0 全部";
         try
         {
@@ -425,7 +435,7 @@ public partial class SettingsViewModel : ObservableObject
             documentText = $"读取失败：{ex.Message}";
         }
 
-        KnowledgeQaStatusSummary = $"存储模式：{KnowledgeQaStorageType}　文档：{documentText}　索引状态：就绪";
+        KnowledgeQaStatusSummary = $"存储模式：{(string.IsNullOrWhiteSpace(KnowledgeQaStorageType) ? _knowledgeQa.StorageType : KnowledgeQaStorageType)}　文档：{documentText}　索引状态：就绪";
     }
 
     [RelayCommand]

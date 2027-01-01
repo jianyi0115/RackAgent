@@ -158,6 +158,41 @@ public sealed class KnowledgeQaConfigTests : IDisposable
     }
 
     [Fact]
+    public async Task SettingsViewModel_StorageTypeDropdown_SavesSelection()
+    {
+        var store = new SettingsStore(BuildConfiguration(), new FakeCredentialStore());
+        var agentService = new FakeAgentService();
+        var viewModel = new SettingsViewModel(
+            store,
+            new FakeCredentialStore(),
+            new FakeToolSetRegistry(),
+            agentService,
+            new FakeModelCatalogService());
+        viewModel.Load();
+
+        Assert.Equal("json", viewModel.KnowledgeQaStorageType);
+        Assert.Equal(new[] { "json", "sqlite", "sqlite_bm25" }, viewModel.StorageTypeOptions.Select(o => o.Value).ToArray());
+
+        viewModel.KnowledgeQaStorageType = "sqlite";
+        bool? closed = null;
+        viewModel.RequestClose += result => closed = result;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.True(closed);
+        Assert.Equal("sqlite", store.Load().KnowledgeQa.StorageType);
+        Assert.Equal("sqlite", viewModel.KnowledgeQaStorageType);
+        Assert.Contains("存储模式：sqlite", viewModel.KnowledgeQaStatusSummary);
+
+        viewModel.Load();
+        Assert.Equal("sqlite", viewModel.KnowledgeQaStorageType);
+        viewModel.KnowledgeQaStorageType = "sqlite_bm25";
+        closed = null;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.True(closed);
+        Assert.Equal("sqlite_bm25", store.Load().KnowledgeQa.StorageType);
+    }
+
+    [Fact]
     public async Task SettingsViewModel_Save_PreservesKnowledgeQaAndValidationBlocksSave()
     {
         var configuration = BuildConfiguration("false");
