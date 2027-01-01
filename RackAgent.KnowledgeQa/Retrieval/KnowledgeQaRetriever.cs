@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Runtime.ExceptionServices;
 using RackAgent.KnowledgeQa.Storage;
 
 namespace RackAgent.KnowledgeQa.Retrieval;
@@ -9,6 +11,8 @@ public interface IKnowledgeQaRetriever
 
 public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
 {
+    public const int DefaultNavigationConcurrency = 3;
+
     private readonly KnowledgeQaEngine _engine;
     private readonly ILogger? _logger;
 
@@ -20,8 +24,9 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
 
     public async Task<KnowledgeQaRetrieval> RetrieveAsync(string query, CancellationToken ct = default)
     {
+        var totalStopwatch = Stopwatch.StartNew();
         var options = _engine.Options.Clone();
-        var chatClient = _engine.ChatClient
+        var chatClient = _engine.NavigationChatClient ?? _engine.ChatClient
             ?? throw new KnowledgeQaRetrievalException("知识库检索失败：尚未配置默认模型，请先在设置中选择。");
         var moduleFilter = string.IsNullOrWhiteSpace(options.ModuleFilter) ? null : options.ModuleFilter.Trim();
         var storageType = (options.StorageType ?? string.Empty).Trim().ToLowerInvariant();
@@ -36,6 +41,10 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
             .ToList();
         if (allowed.Count == 0)
         {
+            totalStopwatch.Stop();
+            _logger?.LogInformation(
+                "知识库检索完成：耗时 {ElapsedMs} ms，候选文档 0，最终来源 0",
+                totalStopwatch.ElapsedMilliseconds);
             return new KnowledgeQaRetrieval(Array.Empty<QaSource>());
         }
 
@@ -69,6 +78,10 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
 
             if (candidates.Count == 0)
             {
+                totalStopwatch.Stop();
+                _logger?.LogInformation(
+                    "知识库检索完成：耗时 {ElapsedMs} ms，候选文档 0，最终来源 0",
+                    totalStopwatch.ElapsedMilliseconds);
                 return new KnowledgeQaRetrieval(Array.Empty<QaSource>());
             }
         }
@@ -83,57 +96,25 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
             }
         }
 
-        var repository = _engine.CreateReadRepository();
+        // 同一次检索内共享缓存仓储：并行导航和最终父块读取复用同一份树/父块数据。
+        var repository = new CachingKnowledgeQaRepository(_engine.CreateReadRepository(), _logger);
         var navigator = new TreeNavigator(chatClient, repository, _engine.Tokenizer, _logger);
+        var outcomes = await NavigateCandidatesAsync(candidates, query, options, repository, navigator, ct)
+            .ConfigureAwait(false);
+
         var candidatesSources = new List<QaSource>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var degraded = false;
 
-        foreach (var doc in candidates)
+        foreach (var outcome in outcomes)
         {
-            ct.ThrowIfCancellationRequested();
-            TreeDocument? tree;
-            try
+            if (outcome is null)
             {
-                tree = repository.GetTree(doc.DocId);
-            }
-            catch (Exception ex)
-            {
-                _logger?.LogWarning(ex, "读取树索引失败，跳过文档：{DocId}", doc.DocId);
                 continue;
             }
 
-            if (tree is null || tree.Roots.Count == 0)
-            {
-                _logger?.LogError("文档缺少树索引：{DocId}", doc.DocId);
-                continue;
-            }
-
-            NavigationResult navigation;
-            try
-            {
-                navigation = await navigator.NavigateAsync(
-                    query,
-                    doc,
-                    tree,
-                    options.MaxNavigationDepth,
-                    options.MaxNodesPerLevel,
-                    options.TopKChapters,
-                    ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch (KnowledgeQaRetrievalException)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                throw new KnowledgeQaRetrievalException($"知识库检索失败：{ex.Message}", ex);
-            }
-
+            var doc = outcome.Document;
+            var navigation = outcome.Navigation;
             degraded |= navigation.Degraded;
             foreach (var hit in navigation.Hits)
             {
@@ -208,6 +189,133 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
             _logger?.LogError("没有任何完整父块可注入，本轮按无命中处理。");
         }
 
+        totalStopwatch.Stop();
+        _logger?.LogInformation(
+            "知识库检索完成：耗时 {ElapsedMs} ms，候选文档 {CandidateCount}，最终来源 {SourceCount}，降级={Degraded}",
+            totalStopwatch.ElapsedMilliseconds, candidates.Count, sources.Count, degraded);
         return new KnowledgeQaRetrieval(sources, degraded);
     }
+
+    private async Task<DocumentNavigation?[]> NavigateCandidatesAsync(
+        List<KnowledgeQaDocumentInfo> candidates,
+        string query,
+        KnowledgeQaEngineOptions options,
+        IKnowledgeQaRepository repository,
+        TreeNavigator navigator,
+        CancellationToken ct)
+    {
+        var concurrency = Math.Max(1, DefaultNavigationConcurrency);
+        using var gate = new SemaphoreSlim(concurrency, concurrency);
+        using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var linkedCt = linkedCts.Token;
+        var outcomes = new DocumentNavigation?[candidates.Count];
+        var errorLock = new object();
+        Exception? firstError = null;
+
+        async Task RunAsync(int index, KnowledgeQaDocumentInfo doc)
+        {
+            try
+            {
+                await gate.WaitAsync(linkedCt).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+
+            try
+            {
+                linkedCt.ThrowIfCancellationRequested();
+                var stopwatch = Stopwatch.StartNew();
+                TreeDocument? tree;
+                try
+                {
+                    tree = repository.GetTree(doc.DocId);
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex, "读取树索引失败，跳过文档：{DocId}", doc.DocId);
+                    return;
+                }
+
+                if (tree is null || tree.Roots.Count == 0)
+                {
+                    _logger?.LogError("文档缺少树索引：{DocId}", doc.DocId);
+                    return;
+                }
+
+                NavigationResult navigation;
+                try
+                {
+                    navigation = await navigator.NavigateAsync(
+                        query,
+                        doc,
+                        tree,
+                        options.MaxNavigationDepth,
+                        options.MaxNodesPerLevel,
+                        options.TopKChapters,
+                        linkedCt).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (KnowledgeQaRetrievalException)
+                {
+                    throw;
+                }
+                catch (Exception ex)
+                {
+                    throw new KnowledgeQaRetrievalException($"知识库检索失败：{ex.Message}", ex);
+                }
+
+                stopwatch.Stop();
+                outcomes[index] = new DocumentNavigation(doc, navigation);
+                _logger?.LogInformation(
+                    "文档导航完成：文档 {DocId} 耗时 {ElapsedMs} ms，命中 {HitCount}，降级={Degraded}",
+                    doc.DocId, stopwatch.ElapsedMilliseconds, navigation.Hits.Count, navigation.Degraded);
+            }
+            catch (OperationCanceledException) when (linkedCt.IsCancellationRequested)
+            {
+                // 外部取消或其它文档失败触发取消：由调用方统一抛出取消/首个错误。
+            }
+            catch (Exception ex)
+            {
+                lock (errorLock)
+                {
+                    firstError ??= ex;
+                }
+
+                linkedCts.Cancel();
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
+
+        var tasks = new Task[candidates.Count];
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            var index = i;
+            var doc = candidates[i];
+            tasks[i] = RunAsync(index, doc);
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+        ct.ThrowIfCancellationRequested();
+        if (firstError is not null)
+        {
+            if (firstError is KnowledgeQaRetrievalException or OperationCanceledException)
+            {
+                ExceptionDispatchInfo.Capture(firstError).Throw();
+            }
+
+            throw new KnowledgeQaRetrievalException($"知识库检索失败：{firstError.Message}", firstError);
+        }
+
+        return outcomes;
+    }
+
+    private sealed record DocumentNavigation(KnowledgeQaDocumentInfo Document, NavigationResult Navigation);
 }

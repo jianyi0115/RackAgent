@@ -77,6 +77,9 @@ public sealed class KnowledgeQaEngine
 
     public IChatClient? ChatClient { get; set; }
 
+    /// <summary>知识库检索/树导航模型客户端；未配置时回退到 ChatClient。</summary>
+    public IChatClient? NavigationChatClient { get; set; }
+
     public IChatClient? CaptionClient { get; set; }
 
     public ILogger? Logger { get; set; }

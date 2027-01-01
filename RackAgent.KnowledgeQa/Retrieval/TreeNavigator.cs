@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.AI;
@@ -78,26 +79,26 @@ public sealed class TreeNavigator
             Index(root);
         }
 
-        var charCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+        var parentChunkCache = new Dictionary<string, Chunk?>(StringComparer.Ordinal);
         int GetCharCount(TreeNode node)
         {
-            if (charCounts.TryGetValue(node.NodeId, out var cached))
+            if (parentChunkCache.TryGetValue(node.NodeId, out var cached))
             {
-                return cached;
+                return cached?.Text.Length ?? 0;
             }
 
-            var length = 0;
+            Chunk? chunk = null;
             try
             {
-                length = _repository.GetParentChunk(doc.DocId, node.NodeId)?.Text.Length ?? 0;
+                chunk = _repository.GetParentChunk(doc.DocId, node.NodeId);
             }
             catch (Exception ex)
             {
                 _logger?.LogWarning(ex, "读取父块字符数失败：{DocId}/{NodeId}", doc.DocId, node.NodeId);
             }
 
-            charCounts[node.NodeId] = length;
-            return length;
+            parentChunkCache[node.NodeId] = chunk;
+            return chunk?.Text.Length ?? 0;
         }
 
         var queryTokens = _tokenizer.TokenizeQuery(query).Distinct(StringComparer.Ordinal).ToList();
@@ -194,7 +195,7 @@ public sealed class TreeNavigator
             NavigationResponse response;
             try
             {
-                response = await RequestNavigationAsync(query, frontier, doc, GetCharCount, ct).ConfigureAwait(false);
+                response = await RequestNavigationAsync(query, frontier, doc, GetCharCount, depth, ct).ConfigureAwait(false);
             }
             catch (NavigationFormatException ex)
             {
@@ -314,6 +315,7 @@ public sealed class TreeNavigator
         IReadOnlyList<TreeNode> frontier,
         KnowledgeQaDocumentInfo doc,
         Func<TreeNode, int> getCharCount,
+        int depth,
         CancellationToken ct)
     {
         var prompt = BuildPrompt(query, frontier, doc, getCharCount);
@@ -322,6 +324,9 @@ public sealed class TreeNavigator
         for (var attempt = 0; attempt < 2; attempt++)
         {
             ct.ThrowIfCancellationRequested();
+            var stopwatch = Stopwatch.StartNew();
+            var responseChars = 0;
+            var isRetry = attempt > 0;
             try
             {
                 var messages = new List<ChatMessage>
@@ -333,7 +338,13 @@ public sealed class TreeNavigator
                 };
                 var response = await _chatClient.GetResponseAsync(messages, null, ct).ConfigureAwait(false);
                 var text = response.Text ?? string.Empty;
-                return ParseResponse(text, frontier);
+                responseChars = text.Length;
+                var parsed = ParseResponse(text, frontier);
+                stopwatch.Stop();
+                _logger?.LogInformation(
+                    "树导航请求完成：文档 {DocId} 深度 {Depth} frontier {FrontierCount} 耗时 {ElapsedMs} ms，响应 {ResponseChars} 字符，失败={Failed} 重试={IsRetry}",
+                    doc.DocId, depth, frontier.Count, stopwatch.ElapsedMilliseconds, responseChars, false, isRetry);
+                return parsed;
             }
             catch (OperationCanceledException)
             {
@@ -341,13 +352,21 @@ public sealed class TreeNavigator
             }
             catch (NavigationFormatException ex)
             {
+                stopwatch.Stop();
                 lastFormatError = ex;
-                _logger?.LogWarning(ex, "树导航输出无法解析（第 {Attempt} 次）", attempt + 1);
+                _logger?.LogWarning(
+                    ex,
+                    "树导航输出无法解析：文档 {DocId} 深度 {Depth} frontier {FrontierCount} 耗时 {ElapsedMs} ms，响应 {ResponseChars} 字符，失败={Failed} 重试={IsRetry}（第 {Attempt} 次）",
+                    doc.DocId, depth, frontier.Count, stopwatch.ElapsedMilliseconds, responseChars, true, isRetry, attempt + 1);
             }
             catch (Exception ex)
             {
+                stopwatch.Stop();
                 lastRequestError = ex;
-                _logger?.LogWarning(ex, "树导航调用失败（第 {Attempt} 次）", attempt + 1);
+                _logger?.LogWarning(
+                    ex,
+                    "树导航调用失败：文档 {DocId} 深度 {Depth} frontier {FrontierCount} 耗时 {ElapsedMs} ms，响应 {ResponseChars} 字符，失败={Failed} 重试={IsRetry}（第 {Attempt} 次）",
+                    doc.DocId, depth, frontier.Count, stopwatch.ElapsedMilliseconds, responseChars, true, isRetry, attempt + 1);
             }
         }
 
