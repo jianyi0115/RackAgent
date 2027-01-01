@@ -525,6 +525,7 @@
                                                     </Style.Triggers>
                                                 </Style>
                                             </Grid.Style>
+                                            <!-- 用户/工具/错误/提示消息：只读可选择文本框 -->
                                             <TextBox Text="{Binding Text, Mode=OneWay}"
                                                      IsReadOnly="True"
                                                      IsReadOnlyCaretVisible="False"
@@ -561,17 +562,34 @@
                                                             <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Info}">
                                                                 <Setter Property="Foreground" Value="#4338CA" />
                                                             </DataTrigger>
-                                                            <MultiDataTrigger>
-                                                                <MultiDataTrigger.Conditions>
-                                                                    <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
-                                                                    <Condition Binding="{Binding IsStreaming}" Value="False" />
-                                                                </MultiDataTrigger.Conditions>
+                                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}">
                                                                 <Setter Property="Visibility" Value="Collapsed" />
-                                                            </MultiDataTrigger>
+                                                            </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
                                                 </TextBox.Style>
                                             </TextBox>
+
+                                            <!-- 助手流式输出阶段：轻量 TextBlock，避免高频文本更新与点击聚焦 TextBox 造成卡顿 -->
+                                            <TextBlock Text="{Binding Text}"
+                                                       TextWrapping="Wrap"
+                                                       FontSize="14"
+                                                       Foreground="#0F172A">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <MultiDataTrigger>
+                                                                <MultiDataTrigger.Conditions>
+                                                                    <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
+                                                                    <Condition Binding="{Binding IsStreaming}" Value="True" />
+                                                                </MultiDataTrigger.Conditions>
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </MultiDataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                             <views:MarkdownView Markdown="{Binding Text, Mode=OneWay}"
                                                                 Sources="{Binding Sources, Mode=OneWay}">
                                                 <views:MarkdownView.Style>

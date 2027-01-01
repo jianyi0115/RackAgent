@@ -262,7 +262,10 @@ public partial class MainViewModel : ObservableObject
         };
         Messages.Add(assistant);
 
-        var progress = new Progress<AgentStreamEvent>(e =>
+        // 必须同步处理事件：Progress<T> 会把回调异步 Post 到 UI 队列，
+        // 当 Agent 同步完成（如知识库零命中）时，回调会晚于 finally 执行，
+        // 导致占位气泡已被移除、回答丢失。
+        var progress = new SynchronousProgress<AgentStreamEvent>(e =>
         {
             switch (e.Kind)
             {
@@ -855,6 +858,35 @@ public partial class MainViewModel : ObservableObject
         }
 
         Messages.Add(message);
+    }
+
+    /// <summary>
+    /// 在事件报告线程上同步执行回调（如果不在创建线程则同步切回创建线程），
+    /// 避免异步 Post 与发送流程的 finally 产生竞态。
+    /// </summary>
+    private sealed class SynchronousProgress<T> : IProgress<T>
+    {
+        private readonly Action<T> _handler;
+        private readonly SynchronizationContext? _context;
+        private readonly int _ownerThreadId;
+
+        public SynchronousProgress(Action<T> handler)
+        {
+            _handler = handler;
+            _context = SynchronizationContext.Current;
+            _ownerThreadId = Environment.CurrentManagedThreadId;
+        }
+
+        public void Report(T value)
+        {
+            if (_context is null || Environment.CurrentManagedThreadId == _ownerThreadId)
+            {
+                _handler(value);
+                return;
+            }
+
+            _context.Send(_ => _handler(value), null);
+        }
     }
 
     private static string MapRole(ChatMessageKind kind) => kind switch
