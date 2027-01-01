@@ -306,8 +306,17 @@ public sealed class AgentService : IAgentService
         }
 
         progress.Report(new AgentStreamEvent(AgentStreamEventKind.Status, "正在生成回答…"));
+
+        // 来源（含图片元数据）在正文开始输出前就发给 UI，
+        // 这样流式渲染 Markdown 图片引用时能立即解析并显示图片，而不是等回答全部结束。
+        var displaySources = retrieval.Sources.Select(qa.ToDisplaySource).ToList();
+        progress.Report(new AgentStreamEvent(
+            AgentStreamEventKind.QaSources,
+            string.Empty,
+            null,
+            displaySources));
+
         qa.SetEvidence(retrieval.Sources);
-        var streamCompleted = false;
         try
         {
             await StreamAgentUpdatesAsync(
@@ -317,21 +326,10 @@ public sealed class AgentService : IAgentService
                 runOptions,
                 progress,
                 cancellationToken);
-            streamCompleted = true;
         }
         finally
         {
             qa.ClearEvidence();
-        }
-
-        if (streamCompleted)
-        {
-            var displaySources = retrieval.Sources.Select(qa.ToDisplaySource).ToList();
-            progress.Report(new AgentStreamEvent(
-                AgentStreamEventKind.QaSources,
-                string.Empty,
-                null,
-                displaySources));
         }
     }
 

@@ -595,6 +595,10 @@
                                                         <DataTrigger Binding="{Binding Sources.Count}" Value="0">
                                                             <Setter Property="Visibility" Value="Collapsed" />
                                                         </DataTrigger>
+                                                        <!-- 回答输出完成后再显示参考文档列表 -->
+                                                        <DataTrigger Binding="{Binding IsStreaming}" Value="True">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
                                                     </Style.Triggers>
                                                 </Style>
                                             </ItemsControl.Style>
