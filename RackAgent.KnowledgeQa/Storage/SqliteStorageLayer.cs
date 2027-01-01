@@ -289,6 +289,37 @@ public sealed class SqliteStorageLayer : IStorageLayer, IKnowledgeQaRepository
         }, ct).ConfigureAwait(false);
     }
 
+    /// <summary>替换版本时把同一 docKey 的其它版本标记为非活动（BM25 查询 join docs.is_active 过滤）。</summary>
+    public async Task DeactivateOtherVersionsAsync(string docKey, string exceptDocId, CancellationToken ct = default)
+    {
+        await Task.Run(() =>
+        {
+            if (!File.Exists(DatabasePath))
+            {
+                return;
+            }
+
+            using var connection = OpenConnection();
+            EnsureSchema(connection);
+            using var transaction = connection.BeginTransaction(deferred: false);
+            try
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = "UPDATE docs SET is_active = 0 WHERE doc_key = $docKey AND doc_id <> $exceptDocId;";
+                command.Parameters.AddWithValue("$docKey", docKey);
+                command.Parameters.AddWithValue("$exceptDocId", exceptDocId);
+                command.ExecuteNonQuery();
+                transaction.Commit();
+            }
+            catch
+            {
+                transaction.Rollback();
+                throw;
+            }
+        }, ct).ConfigureAwait(false);
+    }
+
     private static void WriteBundle(SqliteConnection connection, SqliteTransaction transaction, DocumentBundle bundle)
     {
         var info = bundle.Info;
