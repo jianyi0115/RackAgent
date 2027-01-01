@@ -4,6 +4,22 @@ namespace RackAgent.Tests;
 
 internal static class TestPaths
 {
+    [System.Runtime.CompilerServices.ModuleInitializer]
+    internal static void InitializeTempDirectory()
+    {
+        try
+        {
+            var tempRoot = Path.Combine(AppContext.BaseDirectory, "tmp");
+            Directory.CreateDirectory(tempRoot);
+            Environment.SetEnvironmentVariable("TMP", tempRoot);
+            Environment.SetEnvironmentVariable("TEMP", tempRoot);
+            Directory.CreateDirectory(Path.Combine(tempRoot, "opencode", "RackAgentTests"));
+        }
+        catch
+        {
+        }
+    }
+
     public static string CreateTempDirectory(string prefix)
     {
         var candidates = new List<string>();
