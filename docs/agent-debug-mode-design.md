@@ -1,84 +1,107 @@
-# RackAgent 全局调试模式设计稿
+# RackAgent 全局调试模式设计稿（简化版）
 
-> **状态：设计稿，尚未实现。** 本文描述应用级“开发者调试模式”的方案、数据采集边界与界面设计，不代表代码中已存在相关实现。
+> **状态：设计稿，尚未实现。** 本文描述应用级全局调试模式的简化方案，覆盖普通模式与知识库问答模式。首期不做知识库内部检索决策的细粒度埋点。
 
-目标：让开发人员在一个统一的调试入口里看到**每一轮 Agent 运行的完整过程**，包括普通模式与知识库问答模式：
+目标：用一个**很薄的包装层**让开发人员看到每一轮 Agent 运行的完整输入输出与提示词过程：
 
-- 用户输入、模型最终收到的消息与选项、流式输出；
-- 普通模式下挂载的工具配置、模型发起的工具调用、工具参数、确认结果、工具执行结果与异常；
-- 知识库问答模式下的查询构建、BM25/候选文档、树导航提示词与模型回复、证据装配、图片引用、最终注入后的生成请求；
-- 零命中拒答、错误、取消、重试、降级等所有分支。
-
----
-
-## 1. 设计范围
-
-### 1.1 一期范围（在线对话，全模式）
-
-**普通模式（`KnowledgeQa.Enabled=false`）**
-
-1. 本轮输入、状态（completed / error / cancelled）。
-2. 运行配置快照：当前模式、默认模型显示名、是否启用知识库、传入模型的温度与最大输出 Token（以及 `ModelCapabilities.Build` 收敛后的实际值）、用户 `SystemPrompt`。
-3. 已配置且已挂载的工具集/工具列表（Id、显示名、工具名、描述、是否需要确认、是否包装了确认函数）。
-4. 模型调用记录：
-   - 每次调用（包含未来工具循环的多轮调用）的最终 `messages`、`ChatOptions`（Instructions、Temperature、MaxOutputTokens、Tools 名称/描述、ResponseFormat 等白名单字段）；
-   - 流式回复正文、reasoning 内容（如有）、模型返回的 `FunctionCallContent` / `FunctionResultContent`；
-   - 首字耗时、总耗时、错误/取消。
-5. 工具调用记录：
-   - 工具名、参数（结构化 JSON 或可读摘要）、所属工具集、是否需要确认；
-   - 确认弹窗结果（允许/拒绝/未要求确认）、确认耗时；
-   - 实际执行耗时、返回值、异常；用户拒绝时的拒绝提示。
-6. 最终展示输出（AssistantText 汇总）与错误气泡内容。
-
-**知识库问答模式（`KnowledgeQa.Enabled=true`）**
-
-除上述通用记录外，额外记录一轮 QA 的完整链路：
-
-1. 查询构建：原始输入、最近追问缓冲、`RecentTurns`、最终检索 query。
-2. 当前 QA 配置快照：`StorageType`、`TopKChapters`、`MaxCandidateDocs`、`MaxNavigationDepth`、`MaxNodesPerLevel`、`RecentTurns`、`ModuleFilter`。
-3. 候选文档：活跃/ready 过滤、`ModuleFilter` 过滤、被排除文档及原因；BM25 模式下记录 query tokens、实际安全 `MATCH` 表达式、命中文档及顺序；非 BM25 时记录全量候选。
-4. 树导航逐文档、逐层、逐次尝试：
-   - frontier 节点（`nodeId/title/sectionPath/summary/locator/isLeaf/charCount`）；
-   - 发送给导航模型的 system/user prompt 原文；
-   - 模型原始响应、耗时、是否重试、解析结果（`drillDown/answerNodes/reason`）、被忽略的非法 ID；
-   - 词面回退、达到最大深度降级等 `Degraded` 标记及原因。
-5. 证据装配：
-   - 最终选入来源的完整父块文本、章节路径、定位符、字符数、图片 ID/Caption/路径；
-   - 因 `TopKChapters`、`MaxEvidenceChars`、父块缺失/为空/过大而跳过的条目；
-   - 总字符数、预算使用情况、是否降级。
-6. 提示词注入与最终生成请求：
-   - `KnowledgeQaPrompts.Instructions`、`ContextPrompt`、`CitationsPrompt`；
-   - `TextSearchProvider` 注入前预览（每条 `TextSearchResult` 的 `SourceName/SourceLink/Text`，含可引用图片列表）；
-   - 通过 `RecordingChatClient` 捕获的最终实际请求消息（含证据注入后的 user 消息、会话历史、本轮问题）与 `ChatOptions`；
-   - 生成的文本/流式恢复、`QaSources` 事件中的结构化来源；零命中固定拒答时不产生生成调用。
-
-### 1.2 二期扩展
-
-- 入库调试：解析统计、图片过滤/去重、树生成 prompt/response/校验/重试、caption prompt/response；复用同一 `AgentDebugTrace`/Timeline 框架。
-- 会话级/应用级运行事件（Agent 重建、设置保存成功/失败、索引重建）可作为独立 `TraceKind=SystemEvent` 记录。
-
-### 1.3 非目标
-
-- 不做远程上报、远程日志、云端会话共享、断点重放/回放。
-- 不把调试数据发送给任何模型。
-- 不默认落盘，不写入 `knowledge/`、`conversations/`、`settings.json` 或 `AgentSession`。
-- 不记录 API Key、Authorization Header、Provider 凭证、图片原始二进制。
-- 普通模式与 QA 模式都只在调试开关打开时采集，关闭时零包装、零额外分配。
+- 普通模式与知识库问答模式都适用；
+- 用户输入、模型实际收到的 messages/ChatOptions、模型流式/非流式输出；
+- 模型返回的工具调用（`FunctionCallContent` / `FunctionResultContent`）及后续带工具结果的模型调用；
+- 知识库模式下的树导航 prompt/响应与最终注入证据后的生成请求（通过同一个 `IChatClient` 包装自动捕获）；
+- 错误、取消、零命中分支；
+- 内存保存、手动导出，不写知识库、不写会话。
 
 ---
 
-## 2. 关键设计决策
+## 1. 范围与关键取舍
 
-| 编号 | 决策 | 理由 |
-|---|---|---|
-| D1 | 调试模式是**应用级全局开关**，配置放在 `AppSettings.Debug`，不隶属 `KnowledgeQa` | 普通模式、QA 模式、工具调用都在同一条调试链路里；避免“知识库调试”与“普通调试”两套入口 |
-| D2 | 统一 trace 模型 `AgentDebugTrace`，QA 细节作为可选子结构 `KnowledgeQa` | 共用概览、请求、输出、时间线、存储、导出和 UI 框架；普通模式不产生 QA 子结构 |
-| D3 | 生成请求用 `RecordingChatClient` 装饰真实 `IChatClient` 捕获 | `ChatClientAgent` 会合并 `ChatOptions`、历史消息、TextSearchProvider 注入；只有截获实际调用才能保证“看到的就是模型收到的” |
-| D4 | 工具执行用 `DebuggingAIFunction` + `ConfirmingAIFunction` 观察，不改变工具行为 | 需要看到实际参数、是否确认、返回值和异常；确认弹窗结果也必须可追溯 |
-| D5 | 数据只存入有上限的进程内存环形缓冲；手动导出 JSON | 包含问题、文档原文、系统提示词、工具参数/结果，属于敏感数据；不能随发布包或会话文件泄漏 |
-| D6 | 不写入 `AgentSession`，证据过滤逻辑不变 | 调试是旁路观察，不能影响模型上下文与历史语义 |
-| D7 | 记录白名单字段；不记录密钥/二进制 | 与现有安全约束一致；`DataContent` 只记录 mediaType 与字节长度 |
-| D8 | 模型调用记录与工具执行记录分开建模，同时保留模型侧的 FunctionCall/FunctionResult | 模型“请求调用工具”与实际“工具执行/用户确认”是两层信息，排错时都需要 |
+### 1.1 首期采集内容
+
+**所有模式通用：**
+
+1. 本轮输入、最终输出、状态（completed / zero_hit / error / cancelled）、总耗时。
+2. 运行配置快照：
+   - 当前模式（普通 / 知识库问答）；
+   - 模型显示名（如 `默认 · deepseek-flash`，不含密钥）；
+   - `SystemPrompt`（普通模式生效值）；
+   - 请求与生效的 `Temperature` / `MaxOutputTokens`（`ModelCapabilities.Build` 收敛后的实际值）；
+   - 已配置工具集/工具名称、是否启用、是否需要确认（只记配置，不包装工具）。
+3. 模型调用列表（每次调用一条记录）：
+   - 调用序号、流式/非流式、开始时间、耗时、首字耗时（流式）、错误/取消；
+   - 调用实际收到的 `messages` 快照：role、AuthorName、Text、各 contents；可取得时标注消息来源（ChatHistory / AIContextProvider / External）；
+   - 实际收到的 `ChatOptions` 白名单字段：Instructions、Temperature、MaxOutputTokens、Tools 名称/描述、ResponseFormat；
+   - 原始响应：文本、reasoning（可开关）、`FunctionCallContent`（工具名、CallId、参数）、`FunctionResultContent`（CallId、结果）、usage（如提供）。
+4. Agent 事件记录：按顺序记录本轮 `AssistantText` 增量（或合并后的输出）、`ToolCall`、`ToolResult`、`Status`、`Error`、`QaSources` 事件（首期只记录事件类型/文本/工具名/来源数量或摘要），用于还原 UI 实际看到的过程。最终输出仍由 `AssistantText` 汇总。
+5. 知识库问答模式：
+   - 因为 `AgentFactory` 包装后的 `IChatClient` 同时交给 `Agent` 和 `KnowledgeQaEngine.ChatClient`，`TreeNavigator` 的 `GetResponseAsync` 导航调用会作为**非流式模型调用**被自动捕获（包含 system/user prompt 与原始 JSON 回复）；
+   - `AgentService` 在 `RunStreamingAsync` 前完成证据注入，`RecordingChatClient` 捕获的流式生成请求中自然包含 `TextSearchProvider` 注入后的 `[资料 n]` 证据消息、图片 ID/描述、会话历史与本轮问题；
+   - 零命中固定拒答：不产生模型调用，trace 记录 `Status=ZeroHit`、输入与固定拒答输出。
+
+**明确不做（首期）：**
+
+- 不记录 BM25 tokens / `MATCH` 表达式 / 候选排序；
+- 不记录候选文档排除原因；
+- 不记录树导航解析后的 `drillDown/answerNodes`、非法 ID、词面回退/降级判定；
+- 不记录证据装配的 TopK/字符预算跳过原因；
+- 不记录深层图片元数据单独视图（最终生成请求里的资料文本已包含图片 ID/描述）；
+- 不单独记录“确认弹窗允许/拒绝”的结构化结果：工具参数、工具结果/拒绝文案已经能从模型响应的 `FunctionCallContent/FunctionResultContent`、Agent 事件以及后续模型请求的 tool result 消息中看到。若后续确需精确结构化确认记录，再增加 `IToolConfirmationService` 装饰器即可，不改工具调用链。
+
+### 1.2 明确不做的事情
+
+- 不做断点/重放、远程上报、云端日志。
+- 不把调试数据发给任何模型。
+- 不默认写盘；不写入 `knowledge/`、`conversations/`、`settings.json`、`AgentSession`。
+- 不记录 API Key、Authorization、Provider 凭证、图片二进制。
+- 不修改 `ConfirmingAIFunction`、不新增 `DebuggingAIFunction`、不改 `RackAgent.KnowledgeQa` 检索实现。
+- 入库调试（解析/树生成/caption 的独立 trace）留到二期；首期仅依赖通用 `IChatClient` 包装，若导入时开启调试且存在活动 trace 之外无自动入库 trace。
+
+---
+
+## 2. 方案：包装 `IChatClient` + AgentService 回合记录
+
+### 2.1 为什么是包装 `IChatClient` 而不是只包装 `AIAgent`
+
+- 只包装 `AIAgent.RunStreamingAsync` 能看到输入字符串和输出更新（文本/工具调用/工具结果事件），但看不到 `ChatClientAgent` 内部组装后的最终 messages 与 ChatOptions（系统指令、历史、TextSearchProvider 注入证据、工具 schema）。
+- 在 `AgentFactory` 中把 `IChatClient` 包装一层 `RecordingChatClient` 后，再交给 `AsAIAgent`/`runtimeFactory`：
+  - 能看到真正发给模型的所有内容；
+  - 同一个实例同时被 `KnowledgeQaEngine.ChatClient` 使用，所以 QA 导航调用（非流式 `GetResponseAsync`）和生成调用（流式）都会自动进入调用列表；
+  - 不需要在 `TreeNavigator`、`KnowledgeQaRetriever`、`KnowledgeQaRuntime` 中埋任何点；
+  - `AgentService` 仍在现有 `StreamAgentUpdatesAsync` 处旁路记录本轮的输入/事件/最终输出。
+
+### 2.2 总体流程
+
+```text
+AgentService.SendAsync(input, progress, ct)
+  │
+  ├─ 调试开启（settings.Debug.Enabled 或 RACKAGENT_DEBUG=1）:
+  │    trace = DebugStore.BeginTrace(input, mode, configSnapshot)
+  │    AgentDebugContext.Current = new AgentDebugRecorder(trace)   // AsyncLocal
+  │
+  ├─ 普通模式：
+  │    RunStreamingAsync -> RecordingChatClient（AgentFactory 中包装）
+  │       ├─ 记录每次 ModelCallTrace: 实际 messages/ChatOptions
+  │       ├─ 记录模型响应文本/reasoning/FunctionCall/FunctionResult/usage
+  │       └─ 工具执行由 MAF 内部完成；后续模型调用携带 tool result 消息也被捕获
+  │    AgentService 记录 AgentEventTrace + FinalOutput
+  │
+  ├─ 知识库问答模式：
+  │    ├─ 导航 GetResponseAsync -> 同一个 RecordingChatClient -> 非流式 ModelCallTrace（prompt + 原始 JSON）
+  │    ├─ 零命中：不调用生成；记录 Status=ZeroHit 与固定拒答
+  │    └─ 有命中：RunStreamingAsync -> 流式 ModelCallTrace（含注入后的资料消息）
+  │         AgentService 记录 AgentEventTrace（含 QaSources）与 FinalOutput
+  │
+  └─ finally:
+       写入 FinishedAt/DurationMs/Status/Error/FinalOutput
+       DebugStore.Complete(trace)
+       AgentDebugContext.Current = null
+```
+
+### 2.3 调试开关生效时机
+
+- 调试开关在 `ApplySettingsAsync` 重建 Agent 时生效：`AgentFactory` 根据 `settings.Debug.Enabled`（或环境变量覆盖 `RACKAGENT_DEBUG=1`）决定是否包装 `IChatClient`。
+- 设置页保存后现有流程本来就会调用 `ApplySettingsAsync` 重建 Agent，所以切换调试开关后下一轮即生效。
+- 环境变量覆盖在构建 Agent 时读取一次（进程内生效；不写回设置）。
+- 若 Agent 构建/发送时开关关闭：不创建 `RecordingChatClient`、不创建 trace、不分配 recorder。
 
 ---
 
@@ -89,11 +112,10 @@
 ```csharp
 public sealed class AgentDebugOptions
 {
-    public bool Enabled { get; set; } = false;             // 默认关闭
-    public int MaxTracesInMemory { get; set; } = 20;       // 1..100，内存保留最近 N 轮
-    public int MaxCapturedTextChars { get; set; } = 200000; // 单个文本字段上限，超出截断并标记 truncated
-    public bool CaptureReasoning { get; set; } = true;      // 是否记录 reasoning 内容
-    public bool CaptureToolArguments { get; set; } = true;  // 是否记录工具完整参数（关闭时只记名称/摘要）
+    public bool Enabled { get; set; } = false;              // 默认关闭
+    public int MaxTracesInMemory { get; set; } = 20;        // 1..100，环形缓冲保留最近 N 轮
+    public int MaxCapturedTextChars { get; set; } = 200000; // 单字段文本上限，超出截断并标记 truncated
+    public bool CaptureReasoning { get; set; } = true;       // 是否记录模型 reasoning 内容
 }
 ```
 
@@ -105,40 +127,28 @@ public AgentDebugOptions Debug { get; set; } = new();
 
 同步修改点：
 
-- `AppSettings.Clone()` 增加 `Debug = Debug.Clone()`。
-- `RackAgent/appsettings.json` 的 `RackAgent` 节增加：
-  ```json
-  "Debug": {
-    "Enabled": false,
-    "MaxTracesInMemory": 20,
-    "MaxCapturedTextChars": 200000,
-    "CaptureReasoning": true,
-    "CaptureToolArguments": true
-  }
-  ```
-- `SettingsStore.Load()`：旧用户 settings.json 没有 `Debug` 节时继承 appsettings 默认节（沿用 `EnsureKnowledgeQa` 的显式检测思路，不能只依赖属性初始化器）；`Save()` 正常序列化。
-- `SettingsViewModel.Load()/SaveAsync()`：保存 `Debug.Clone()`；`Validate` 校验 `MaxTracesInMemory ∈ [1,100]`、`MaxCapturedTextChars >= 1000`；保存前校验失败不落盘、不关窗。
-- `KnowledgeQaRuntimeFactory.Map` 等无需携带 Debug；调试由宿主 `AgentService`/`AgentFactory`/`RecordingChatClient` 单独读取 `AppSettings.Debug`。
-- 环境变量 `RACKAGENT_DEBUG=1` 可临时强制开启（仅进程内，不写设置；用于开发/自动化测试）。
+- `AppSettings.Clone()` 复制 `Debug = Debug.Clone()`。
+- `AgentDebugOptions.Clone()` 与校验（`MaxTracesInMemory ∈ [1,100]`、`MaxCapturedTextChars >= 1000`）。
+- `RackAgent/appsettings.json` 的 `RackAgent` 节增加 `Debug` 默认对象。
+- `SettingsStore.Load()`：用户 settings.json 没有 `Debug` 节时继承 appsettings 默认（沿用现有 `EnsureKnowledgeQa` 显式检测思路，不能只依赖属性初始化器）。
+- `SettingsViewModel.Load()/SaveAsync()`：保留并带回 `Debug` 对象；保存前校验；失败不写盘、不关窗。
+- 环境变量 `RACKAGENT_DEBUG=1` 临时强制开启，仅进程内生效。
 
-### 3.2 设置页入口
+### 3.2 设置页
 
-`SettingsWindow` 新增独立的「调试」Tab（全局，不在知识库 Tab 内）：
+`SettingsWindow` 新增独立「调试」Tab（全局）：
 
-- 开关：`开启开发者调试模式`；
-- 提示文案：  
-  “调试模式会把用户输入、模型请求/回复、系统提示词、工具参数与结果、知识库检索原文与图片描述保存在本进程内存中；仅用于本地开发排查，请勿在涉密环境开启，导出前请确认内容。”
-- 只读/可编辑数值：内存 trace 数上限、文本上限；
-- 按钮：`打开调试窗口…`；
-- 说明：调试数据不写入知识库和会话文件，关闭应用后清空。
+- 开关 `开启开发者调试模式`；
+- 敏感数据提示：  
+  “调试模式会把用户输入、模型请求/回复、系统提示词、知识库证据文本与工具调用结果保存在本进程内存中；仅用于本地开发排查，请勿在涉密环境开启，导出前请确认内容。”
+- 数值：`MaxTracesInMemory`、`MaxCapturedTextChars`（可编辑或高级参数在 settings.json）；
+- 按钮：`打开调试窗口…`。
 
 ---
 
-## 4. 调试数据模型
+## 4. 数据模型（精简）
 
-放在 `RackAgent/Diagnostics/AgentDebugModels.cs`（宿主层，负责普通模式与整体 trace 包装）；知识库细节模型留在 `RackAgent.KnowledgeQa/Diagnostics/KnowledgeQaDebugModels.cs`，通过宿主 trace 引用挂接。
-
-### 4.1 顶层 trace
+放在 `RackAgent/Diagnostics/AgentDebugModels.cs`，全部可 JSON 序列化（camelCase）。
 
 ```csharp
 public enum AgentDebugMode { Normal, KnowledgeQa }
@@ -147,7 +157,7 @@ public enum AgentDebugTraceStatus
 {
     Running,
     Completed,
-    ZeroHit,   // 仅 QA 零命中
+    ZeroHit,
     Error,
     Cancelled,
 }
@@ -155,7 +165,6 @@ public enum AgentDebugTraceStatus
 public sealed class AgentDebugTrace
 {
     public string TraceId { get; set; } = Guid.NewGuid().ToString("N");
-    public string Kind { get; set; } = "agent-chat"; // agent-chat | ingest | system（二期预留）
     public AgentDebugMode Mode { get; set; } = AgentDebugMode.Normal;
     public AgentDebugTraceStatus Status { get; set; } = AgentDebugTraceStatus.Running;
     public string Input { get; set; } = string.Empty;
@@ -168,30 +177,20 @@ public sealed class AgentDebugTrace
 
     public AgentConfigSnapshot Config { get; set; } = new();
     public List<ModelCallTrace> ModelCalls { get; set; } = new();
-    public List<ToolInvocationTrace> ToolInvocations { get; set; } = new();
-    public List<TraceStep> Steps { get; set; } = new();
-    public List<string> Warnings { get; set; } = new();
-
-    // 仅 QA 模式有值
-    public KnowledgeQaTrace? KnowledgeQa { get; set; }
+    public List<AgentEventTrace> Events { get; set; } = new();
 }
-```
 
-### 4.2 运行配置快照
-
-```csharp
 public sealed class AgentConfigSnapshot
 {
     public AgentDebugMode Mode { get; set; }
-    public string? ModelDisplay { get; set; }        // 如 "默认 · deepseek-flash"，不含 Key
     public bool KnowledgeQaEnabled { get; set; }
-    public string? SystemPrompt { get; set; }        // 普通模式生效的 SystemPrompt；QA 模式注明不生效
+    public string? ModelDisplay { get; set; }
+    public string? SystemPrompt { get; set; }
     public float RequestedTemperature { get; set; }
-    public float? EffectiveTemperature { get; set; } // ModelCapabilities.Build 后实际值（推理模型为 null）
+    public float? EffectiveTemperature { get; set; }
     public int RequestedMaxOutputTokens { get; set; }
     public int? EffectiveMaxOutputTokens { get; set; }
     public List<ConfiguredToolSetTrace> ConfiguredToolSets { get; set; } = new();
-    public KnowledgeQaConfigTrace? KnowledgeQa { get; set; }
 }
 
 public sealed class ConfiguredToolSetTrace
@@ -201,48 +200,38 @@ public sealed class ConfiguredToolSetTrace
     public bool Enabled { get; set; }
     public bool RequireConfirmation { get; set; }
     public string Status { get; set; } = string.Empty; // Loaded / Failed / Empty
-    public string? Error { get; set; }
     public List<string> ToolNames { get; set; } = new();
-}
-
-public sealed class KnowledgeQaConfigTrace
-{
-    public string StorageType { get; set; } = "json";
-    public int TopKChapters { get; set; }
-    public int MaxCandidateDocs { get; set; }
-    public int MaxNavigationDepth { get; set; }
-    public int MaxNodesPerLevel { get; set; }
-    public int RecentTurns { get; set; }
-    public string? ModuleFilter { get; set; }
 }
 ```
 
-### 4.3 模型调用记录
+### 4.1 模型调用记录
 
 ```csharp
 public sealed class ModelCallTrace
 {
-    public int Index { get; set; }               // 从 1 开始，支持工具循环多次调用
-    public bool Streaming { get; set; }
+    public int Index { get; set; }                // 从 1 开始，包含导航/工具循环/生成所有调用
+    public bool Streaming { get; set; }           // false=GetResponseAsync（如 QA 导航），true=流式生成
+    public DateTimeOffset StartedAt { get; set; }
+    public long DurationMs { get; set; }
+    public long? FirstTokenMs { get; set; }
+
     public List<DebugMessageTrace> Messages { get; set; } = new();
     public DebugChatOptionsTrace Options { get; set; } = new();
 
     public string ResponseText { get; set; } = string.Empty;
     public string? ReasoningText { get; set; }
-    public List<DebugContentTrace> ResponseContents { get; set; } = new(); // functionCall/functionResult 等
+    public List<DebugContentTrace> ResponseContents { get; set; } = new();
 
     public DebugUsageTrace? Usage { get; set; }
     public string? Error { get; set; }
     public bool Cancelled { get; set; }
-    public long DurationMs { get; set; }
-    public long? FirstTokenMs { get; set; }
 }
 
 public sealed class DebugMessageTrace
 {
     public string Role { get; set; } = string.Empty;
     public string? AuthorName { get; set; }
-    public string? MessageSource { get; set; } // AIContextProvider / ChatHistory / External（可取得时）
+    public string? MessageSource { get; set; }     // AIContextProvider / ChatHistory / External（可取得时）
     public string? MessageSourceId { get; set; }
     public string? Text { get; set; }
     public List<DebugContentTrace> Contents { get; set; } = new();
@@ -273,7 +262,6 @@ public sealed class DebugToolDescriptorTrace
 {
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
-    public string? Kind { get; set; } // AIFunction / ConfirmingAIFunction / DebuggingAIFunction（包装前名称可选）
 }
 
 public sealed class DebugUsageTrace
@@ -284,355 +272,123 @@ public sealed class DebugUsageTrace
 }
 ```
 
-### 4.4 工具调用记录
+### 4.2 Agent 事件记录
 
 ```csharp
-public sealed class ToolInvocationTrace
+public sealed class AgentEventTrace
 {
-    public int Index { get; set; }
-    public string? CallId { get; set; }
-    public string ToolName { get; set; } = string.Empty;
-    public string? ToolSetId { get; set; }
-    public string? ArgumentsJson { get; set; }
-    public string? ArgumentsSummary { get; set; }
-
-    public bool ConfirmationRequired { get; set; }
-    public bool? ConfirmationApproved { get; set; }  // null=未要求确认
-    public long? ConfirmationDurationMs { get; set; }
-
-    public string? ResultText { get; set; }
-    public string? Error { get; set; }
-    public bool Denied { get; set; }                 // 用户拒绝确认，工具未实际执行
-    public long DurationMs { get; set; }
-}
-```
-
-### 4.5 时间线步骤
-
-```csharp
-public sealed class TraceStep
-{
-    public int Index { get; set; }
-    public string Phase { get; set; } = string.Empty; // query-build | candidate-select | navigation | evidence | injection | model-call | tool-confirm | tool-invoke | finalize
-    public string Name { get; set; } = string.Empty;
-    public DateTimeOffset StartedAt { get; set; }
-    public long DurationMs { get; set; }
-    public string? Detail { get; set; }
-}
-```
-
-### 4.6 知识库子 trace
-
-知识库项目新增 `RackAgent.KnowledgeQa/Diagnostics/KnowledgeQaDebugModels.cs`，宿主 `AgentDebugTrace.KnowledgeQa` 引用其 `KnowledgeQaTrace`：
-
-```csharp
-public sealed class KnowledgeQaTrace
-{
-    public QueryTrace Query { get; set; } = new();
-    public CandidateTrace Candidates { get; set; } = new();
-    public List<NavigationTrace> Navigations { get; set; } = new();
-    public EvidenceTrace Evidence { get; set; } = new();
-    public InjectionTrace Injection { get; set; } = new();
-}
-
-public sealed class QueryTrace
-{
-    public string OriginalInput { get; set; } = string.Empty;
-    public List<string> RecentUserInputs { get; set; } = new();
-    public int RecentTurns { get; set; }
-    public string BuiltQuery { get; set; } = string.Empty;
-}
-
-public sealed class CandidateTrace
-{
-    public string StorageType { get; set; } = "json";
-    public string? ModuleFilter { get; set; }
-    public List<string> Bm25Tokens { get; set; } = new();
-    public string? Bm25MatchExpression { get; set; }
-    public List<CandidateDocTrace> Documents { get; set; } = new();
-    public List<ExcludedDocTrace> ExcludedDocuments { get; set; } = new();
-}
-
-public sealed class CandidateDocTrace
-{
-    public string DocId { get; set; } = string.Empty;
-    public string Title { get; set; } = string.Empty;
-    public string? Version { get; set; }
-    public string? ModuleName { get; set; }
-    public string? Summary { get; set; }
-    public bool IsActive { get; set; }
-    public int Order { get; set; }
-    public string Source { get; set; } = "catalog"; // bm25 | catalog
-    public string? Reason { get; set; }
-}
-
-public sealed class ExcludedDocTrace
-{
-    public string DocId { get; set; } = string.Empty;
-    public string Title { get; set; } = string.Empty;
-    public string Reason { get; set; } = string.Empty; // not_ready | inactive | module_filter | not_found
-}
-
-public sealed class NavigationTrace
-{
-    public string DocId { get; set; } = string.Empty;
-    public string DocTitle { get; set; } = string.Empty;
-    public int Depth { get; set; }
-    public int Attempt { get; set; }
-    public List<NavigationFrontierNode> Frontier { get; set; } = new();
-    public string SystemPrompt { get; set; } = string.Empty;
-    public string UserPrompt { get; set; } = string.Empty;
-    public string RawResponse { get; set; } = string.Empty;
-    public List<string> DrillDown { get; set; } = new();
-    public List<string> AnswerNodes { get; set; } = new();
-    public List<string> IgnoredIds { get; set; } = new();
-    public string? Reason { get; set; }
-    public string? ParseError { get; set; }
-    public bool Degraded { get; set; }
-    public bool UsedLexicalFallback { get; set; }
-    public long DurationMs { get; set; }
-}
-
-public sealed class NavigationFrontierNode
-{
-    public string NodeId { get; set; } = string.Empty;
-    public string Title { get; set; } = string.Empty;
-    public string SectionPath { get; set; } = string.Empty;
-    public string Summary { get; set; } = string.Empty;
-    public string LocatorKind { get; set; } = "page";
-    public int LocatorStart { get; set; }
-    public int LocatorEnd { get; set; }
-    public int CharCount { get; set; }
-    public bool IsLeaf { get; set; }
-}
-
-public sealed class EvidenceTrace
-{
-    public bool Degraded { get; set; }
-    public string? DegradedReason { get; set; }
-    public List<EvidenceSourceTrace> Selected { get; set; } = new();
-    public List<SkippedEvidenceTrace> Skipped { get; set; } = new();
-    public int TotalChars { get; set; }
-}
-
-public sealed class EvidenceSourceTrace
-{
-    public int Rank { get; set; }
-    public string DocId { get; set; } = string.Empty;
-    public string NodeId { get; set; } = string.Empty;
-    public string DocTitle { get; set; } = string.Empty;
-    public string? DocVersion { get; set; }
-    public string? ModuleName { get; set; }
-    public string SectionPath { get; set; } = string.Empty;
-    public string LocatorKind { get; set; } = "page";
-    public int LocatorStart { get; set; }
-    public int LocatorEnd { get; set; }
+    public DateTimeOffset Timestamp { get; set; }
+    public string Kind { get; set; } = string.Empty; // AssistantText | ToolCall | ToolResult | Status | Error | QaSources
     public string Text { get; set; } = string.Empty;
-    public int TextLength { get; set; }
-    public List<EvidenceImageTrace> Images { get; set; } = new();
-    public string? Reason { get; set; }
-}
-
-public sealed class EvidenceImageTrace
-{
-    public string ImageId { get; set; } = string.Empty;
-    public string StoragePath { get; set; } = string.Empty;
-    public string? Caption { get; set; }
-    public int? PageNo { get; set; }
-}
-
-public sealed class SkippedEvidenceTrace
-{
-    public string DocId { get; set; } = string.Empty;
-    public string NodeId { get; set; } = string.Empty;
-    public string Reason { get; set; } = string.Empty; // topk | budget | too_large | missing_parent | empty_text
-    public int TextLength { get; set; }
-}
-
-public sealed class InjectionTrace
-{
-    public string Instructions { get; set; } = string.Empty;
-    public string ContextPrompt { get; set; } = string.Empty;
-    public string CitationsPrompt { get; set; } = string.Empty;
-    public List<InjectedResultTrace> Results { get; set; } = new();
-    public List<KnowledgeQaSource> DisplaySources { get; set; } = new();
-}
-
-public sealed class InjectedResultTrace
-{
-    public string SourceName { get; set; } = string.Empty;
-    public string SourceLink { get; set; } = string.Empty;
-    public string Text { get; set; } = string.Empty;
+    public string? ToolName { get; set; }
+    public List<string>? SourceSummaries { get; set; } // QaSources 时记录 "[n] 文档标题 · 章节路径"
 }
 ```
 
-> 宿主模型 `AgentDebugModels.cs` 引用 `KnowledgeQaSource` 与 `KnowledgeQaTrace`，不需要 Core 项目反向引用宿主类型。
+> 说明：`DataContent` 不记录字节，只记 `MediaType/DataLength`。`ChatOptions` 只记录白名单字段，不整体序列化 `AdditionalProperties`。reasoning 内容受 `CaptureReasoning` 控制。
 
 ---
 
-## 5. 采集架构与埋点
+## 5. 实现设计
 
-### 5.1 总体流程
-
-```text
-MainViewModel.SendAsync
-  └─ AgentService.SendAsync(input, progress, ct)
-       │
-       ├─ 若 Debug.Enabled:
-       │    trace = DebugStore.BeginTrace(input, mode, configSnapshot)
-       │    AgentDebugContext.Current = new AgentDebugRecorder(trace)   // AsyncLocal
-       │
-       ├─ 普通模式:
-       │    └─ RunStreamingAsync -> RecordingChatClient（包装）
-       │         ├─ 记录每次 ModelCallTrace: messages / ChatOptions / updates
-       │         ├─ 模型返回 FunctionCallContent -> 工具调用协议记录
-       │         ├─ DebuggingAIFunction / ConfirmingAIFunction
-       │         │    ├─ 记录 ToolInvocationTrace: 参数/确认/结果/异常/耗时
-       │         └─ 流式文本汇总 FinalOutput
-       │
-       ├─ QA 模式:
-       │    ├─ QueryBuilder -> trace.KnowledgeQa.Query
-       │    ├─ Retriever -> trace.KnowledgeQa.Candidates / Navigations / Evidence
-       │    ├─ GetInjectedResults -> trace.KnowledgeQa.Injection
-       │    ├─ 零命中: Status=ZeroHit, FinalOutput=固定拒答, 无 ModelCall
-       │    └─ 有命中: RecordingChatClient 捕获最终注入后的生成请求
-       │
-       └─ finally:
-            写入最终 Status/Error/FinalOutput/FinishedAt
-            AgentDebugContext.Current = null
-            DebugStore.Complete(trace)   // 环形缓冲
-```
-
-### 5.2 关键对象
-
-#### 5.2.1 `AgentDebugContext`（宿主 `RackAgent/Services/AgentDebugContext.cs`，新）
-
-```csharp
-public static class AgentDebugContext
-{
-    private static readonly AsyncLocal<AgentDebugRecorder?> CurrentRecorder = new();
-
-    public static AgentDebugRecorder? Current
-    {
-        get => CurrentRecorder.Value;
-        set => CurrentRecorder.Value = value;
-    }
-}
-```
-
-- `AgentService.SendAsync` 在运行开始时设置、结束时清空；`AsyncLocal` 使调用链里的 `RecordingChatClient`、`DebuggingAIFunction`、`ConfirmingAIFunction` 都能拿到当前轮 recorder，而无需把 recorder 沿工具链参数传递。
-- 当前 `_isRunning` 保证单轮运行；即使未来支持并发，AsyncLocal 也按执行上下文隔离。
-- **Core 项目不引用宿主 `AgentDebugContext`**：`KnowledgeQaRetriever`/`TreeNavigator` 使用 `RackAgent.KnowledgeQa.Diagnostics.KnowledgeQaDebugRecorder?` 可选参数；`AgentService` 在 QA 分支创建它并挂到宿主 recorder 的 `KnowledgeQa` 子 trace。
-
-#### 5.2.2 `AgentDebugRecorder`（宿主，新）
-
-线程安全的单轮记录器，持有 `AgentDebugTrace` 可变对象并暴露：
-
-- `RecordConfig(...)` / `RecordSteps(...)`
-- `BeginModelCall(...)` / `RecordModelResponse(...)`
-- `RecordToolInvocation(...)` / `RecordConfirmation(...)`（通过 AsyncLocal 当前工具调用作用域关联）
-- `AttachKnowledgeQa(KnowledgeQaDebugRecorder qaRecorder)`
-- `Finish(status, error, finalOutput)`
-- 文本写入时统一经过 `CaptureText(string? text)`：超过 `MaxCapturedTextChars` 截断并置 `trace.Truncated = true`。
-
-#### 5.2.3 `RecordingChatClient`（宿主 `RackAgent/Services/RecordingChatClient.cs`，新）
+### 5.1 `RecordingChatClient`（新，`RackAgent/Services/RecordingChatClient.cs`）
 
 实现 `IChatClient` 的透明装饰器：
 
-- 非调试模式不创建；调试模式下在 `AgentFactory` 中包装用于创建 Agent 的 `chatClient`（普通模式与 QA 模式相同）。
-- `GetResponseAsync` / `GetStreamingResponseAsync`：
-  1. 调用前：若 `AgentDebugContext.Current` 存在，创建 `ModelCallTrace` 并快照 `messages` 与白名单 `ChatOptions`；调用 `recorder.BeginModelCall`。
-  2. 调用中原样转发每个 `ChatResponseUpdate` / `ChatResponse`，旁路累积文本、reasoning、`FunctionCallContent`、`FunctionResultContent`、`UsageContent`。
-  3. 首字/总耗时、异常、`OperationCanceledException` 原样记录并重新抛出。
-  4. **绝不能缓冲或改变流式顺序**；如果 `Current` 为空（异常路径/后台调用），直接透传不记录。
-- `ChatMessage` 快照：按 `Role/AuthorName/Text/Contents` 转为 `DebugMessageTrace`；`Contents` 按类型映射：
-  - `TextContent` → text；
-  - `ReasoningContent`（若有）→ reasoning，受 `CaptureReasoning` 控制；
-  - `FunctionCallContent` → name/callId/arguments JSON；
-  - `FunctionResultContent` → callId/result 文本；
-  - `DataContent` → mediaType + data length，不保存字节；
-  - 其他 → type + `ToString()` 截断。
-- `MessageSource` 用 `GetAgentRequestMessageSourceType()/GetAgentRequestMessageSourceId()` 标注（1.29.0 可用于区分 ChatHistory / AIContextProvider / External）。
+```csharp
+public sealed class RecordingChatClient(IChatClient inner) : IChatClient
+{
+    // GetResponseAsync / GetStreamingResponseAsync:
+    // 1. 读取 AgentDebugContext.Current；为空直接调用 inner 透传
+    // 2. 调用前记录 ModelCallTrace（Index/Streaming/Messages/ChatOptions 快照）
+    // 3. 原样转发/返回 inner 结果，旁路累积文本、reasoning、FunctionCall/FunctionResult、Usage
+    // 4. 记录耗时、首字耗时、异常、取消；异常与取消原样抛出
+}
+```
 
-#### 5.2.4 `DebuggingAIFunction`（宿主，新）
+要点：
 
-`DelegatingAIFunction` 包装器，仅调试模式启用：
+- **不能缓冲流式输出**：必须逐条 `yield return`；只旁路累积。
+- 调用序号由当前 `AgentDebugRecorder` 分配；同一次 SendAsync 中多次模型调用按 Index 递增。
+- 非流式 `GetResponseAsync`（QA 树导航）记录完整 `ChatResponse` 的 `Messages` 内容（文本/function call/result 等）。
+- 流式 `GetStreamingResponseAsync` 逐条记录 `ChatResponseUpdate`：文本增量合并到 `ResponseText`，`ReasoningContent`（若存在）合并到 `ReasoningText`，`FunctionCallContent/FunctionResultContent` 追加到 `ResponseContents`，usage 记录到 `Usage`。
+- 消息来源标注：使用 `GetAgentRequestMessageSourceType()/GetAgentRequestMessageSourceId()`（MAF 1.29.0）或空；只作展示辅助。
+- 文本统一经过 recorder 截断（`MaxCapturedTextChars`）。
 
-- 在 `AgentFactory` 挂载普通模式工具时，对每个工具：
-  - `inner = set.RequireConfirmation ? new ConfirmingAIFunction(function, _confirmation) : function;`
-  - 若调试开启：`tools.Add(new DebuggingAIFunction(inner))`；否则保持现有逻辑。
-- `InvokeCoreAsync(arguments, ct)`：
-  - 在 `AgentDebugContext.Current` 非空时创建 `ToolInvocationTrace`（工具名、参数 JSON/摘要、开始时间），并设置当前工具调用作用域（`AsyncLocal`）；
-  - 调用 `base.InvokeCoreAsync`，捕获返回值/异常、耗时；
-  - 最终写回 `ResultText / Error / DurationMs / Denied`。
-- `ConfirmingAIFunction.InvokeCoreAsync` 增加调试旁路：确认前后读取 `AgentDebugContext.Current`，记录 `ConfirmationRequired=true`、`ConfirmationApproved`、`ConfirmationDurationMs`；用户拒绝时返回原拒绝文案并标记 `Denied=true`。非调试模式下行为与现在完全一致。
-- 工具返回结果按 `MaxCapturedTextChars` 截断；参数由 `CaptureToolArguments` 控制是否记录完整 JSON（关闭时只记录摘要）。
-- 模型侧的 `FunctionCallContent` / `FunctionResultContent` 仍由 `AgentService`/`RecordingChatClient` 记录在 `ModelCallTrace.ResponseContents`，不依赖工具执行即可看到模型协议层调用。
+### 5.2 `AgentFactory` 接线
 
-#### 5.2.5 `AgentDebugStore`（宿主，新）
+当前流程：`factory.CreateAsync(provider, model)` 得到 `chatClient`，然后用于 QA runtime 与 `AsAIAgent`。
 
-- 单例；持有 `AgentDebugOptions` 快照（从当前生效设置更新；环境变量覆盖生效）；内存环形列表 + `lock`。
-- `BeginTrace(...)` 创建 trace（运行中可见，可选后续实时刷新）；`Complete(trace)` 更新状态并按 `MaxTracesInMemory` 淘汰最旧 trace。
-- `List()` 返回按时间倒序的快照列表；`TryGet(traceId)` 返回深拷贝/不可变快照；`Clear()`；`ExportJson(trace)`。
-- 事件 `TraceUpdated`（可选，用于调试窗口打开时自动刷新列表）。
-- 不持久化到磁盘；应用退出即丢失。
+调试开启时做**一次包装**：
 
-### 5.3 逐文件埋点清单
+```csharp
+var debugEnabled = AgentDebugModeHelper.IsEnabled(settings.Debug); // settings.Debug.Enabled || RACKAGENT_DEBUG=1
+IChatClient effectiveClient = debugEnabled
+    ? new RecordingChatClient(chatClient)
+    : chatClient;
 
-| 文件 | 改动 |
-|---|---|
-| `RackAgent/Models/AgentDebugOptions.cs`（新） | 调试配置 + Validate/Clone |
-| `RackAgent/Models/AppSettings.cs` | 增加顶层 `Debug` 属性；`Clone()` 复制 |
-| `RackAgent/appsettings.json` | 增加 `RackAgent.Debug` 默认节 |
-| `RackAgent/Services/SettingsStore.cs` | 缺少 `Debug` 节时继承默认；归一化/容错 |
-| `RackAgent/ViewModels/SettingsViewModel.cs`、`Views/SettingsWindow.xaml` | 新增全局「调试」Tab：开关、上限、打开调试窗口；保存保留并校验 |
-| `RackAgent/Diagnostics/AgentDebugModels.cs`（新） | 上述顶层 trace/模型/工具/步骤 DTO |
-| `RackAgent/Services/AgentDebugContext.cs`（新） | AsyncLocal recorder 上下文 |
-| `RackAgent/Services/AgentDebugRecorder.cs`（新） | 单轮录制、文本截断、模型/工具/步骤写入、Finish |
-| `RackAgent/Services/AgentDebugStore.cs`（新） | 内存环形缓冲、读取快照、导出 JSON |
-| `RackAgent/Services/RecordingChatClient.cs`（新） | 透明包装 `IChatClient`，捕获最终请求/选项/流式内容/usage/错误 |
-| `RackAgent/Services/DebuggingAIFunction.cs`（新） | 包装工具执行，记录参数/结果/异常/耗时 |
-| `RackAgent/Services/ConfirmingAIFunction.cs` | 增加调试旁路记录确认结果/耗时（非调试零行为变化） |
-| `RackAgent/Services/AgentFactory.cs` | 读取 `settings.Debug.Enabled`：调试开启时包装用于创建 Agent 的 `chatClient` 和每个工具；普通/QA 分支都生效；QA 的 `engine.ChatClient` 导航仍使用原始客户端（由 TreeNavigator 直接记录） |
-| `RackAgent/Services/AgentService.cs` | `SendAsync`/`SendKnowledgeQaAsync`：开始/结束 trace；设置当前 context；记录输入、模式、配置快照、Status/Error/FinalOutput；QA 分支创建 `KnowledgeQaDebugRecorder` 并传入检索链路；零命中写 `ZeroHit`；取消/异常保留已完成数据 |
-| `RackAgent/Services/KnowledgeQaRuntime.cs` | `GetInjectedResults()` 与 `ToDisplaySource()` 写 `KnowledgeQaTrace.Injection`（预览 + DisplaySources）；支持挂接 `KnowledgeQaDebugRecorder` |
-| `RackAgent/Services/KnowledgeQaRuntimeFactory.cs` | 把当前 `AppSettings.Debug.Enabled` 或环境覆盖开关传给 Agent 构建流程（如在 `AgentFactory.CreateAsync` 内直接读取 settings.Debug；无需额外状态） |
-| `RackAgent.KnowledgeQa/Diagnostics/KnowledgeQaDebugModels.cs`（新） | QA 子 trace DTO（见 4.6） |
-| `RackAgent.KnowledgeQa/Diagnostics/KnowledgeQaDebugRecorder.cs`（新） | QA 单轮记录（Query/Candidates/Navigation/Evidence/Injection），线程安全 + 截断 |
-| `RackAgent.KnowledgeQa/Retrieval/KnowledgeQaRetriever.cs` | `RetrieveAsync(string query, CancellationToken ct = default, KnowledgeQaDebugRecorder? debug = null)`（或内部通过 runtime 传入）；记录候选/排除/BM25/证据装配/跳过原因 |
-| `RackAgent.KnowledgeQa/Retrieval/TreeNavigator.cs` | `NavigateAsync(..., KnowledgeQaDebugRecorder? debug = null)`；每层每次尝试记录 frontier/system prompt/user prompt/raw response/解析/重试/降级/耗时 |
-| `RackAgent/Services/IDialogService.cs`、`Views/DialogService.cs` | 增加 `ShowAgentDebugAsync(string? traceId = null)` 打开 `AgentDebugWindow` |
-| `RackAgent/ViewModels/AgentDebugViewModel.cs`（新） | trace 列表、选中 trace、各 Tab 子视图、复制/导出/清空/刷新命令 |
-| `RackAgent/Views/AgentDebugWindow.xaml(.cs)`（新） | 全局调试窗口（普通模式/QA 模式动态显示 Tab） |
-| `RackAgent/ViewModels/ChatMessageViewModel.cs`、`MainViewModel.cs` | 增加仅内存的 `DebugTraceId`（非持久化），`QaSources`/生成结束/错误时挂到当前助手或错误消息；`MainWindow` 消息下方显示“查看本轮调试”（trace 在内存存在时才显示） |
-| `RackAgent/Views/MainWindow.xaml(.cs)` | 标题栏调试入口（调试开启时显示）、消息调试链接/按钮、打开调试窗口 |
-| `RackAgent/App.xaml.cs` | 注册 `AgentDebugStore`、`AgentDebugViewModel`、相关 services |
+// QA 分支
+var qaRuntime = await _qaRuntimeFactory.CreateAsync(effectiveClient, captionClient, settings, ct);
+// _qaRuntimeFactory 内部把 engine.ChatClient 设为 effectiveClient，
+// 因此 KnowledgeQaRetriever/TreeNavigator 的调用也会被 RecordingChatClient 捕获
+var qaAgent = effectiveClient.AsAIAgent(options);
 
-### 5.4 采集时机细节
+// 普通模式分支
+_qaRuntimeFactory.ConfigureForNormalMode(effectiveClient, settings);
+var agent = effectiveClient.AsAIAgent(name: "RackAgent", instructions: settings.SystemPrompt, tools: tools);
+```
 
-1. **普通模式开始**：`AgentService.SendAsync` 检查 `_runtime` 后即创建 trace（即使 Agent 未就绪/发送 Error 也可记录输入与错误；若未就绪无模型调用）；从 `_settings` 记录配置快照（SystemPrompt、Temperature、MaxOutputTokens、Effective 值需从 `_runOptions` 读取、工具集/工具列表、模型显示名）。
-2. **普通模式模型调用**：`RecordingChatClient` 在 `AgentFactory` 中包装 `chatClient` 后创建 `AsAIAgent(name, instructions, tools)`；流式请求经 MAF 合并 `ChatOptions`（instructions、tools、runOptions 温度/max tokens）后进入 `RecordingChatClient`，因此 `ModelCallTrace.Options` 就是实际值。
-3. **工具调用**：MAF 的 `FunctionInvokingChatClient` 在 Agent 内部执行工具时，`DebuggingAIFunction` 记录实际调用；`ConfirmingAIFunction` 记录确认结果；`AgentService.StreamAgentUpdatesAsync` 继续看到 `FunctionCallContent` / `FunctionResultContent` 并写入 `ModelCallTrace.ResponseContents` 与 UI 的 ToolCall/ToolResult 事件；两者共同构成完整工具链路。
-4. **QA 模式**：在 `SendKnowledgeQaAsync` 中：
-   - 构建 query 前记录 `OriginalInput`/`RecentUserInputs`，构建后记录 `BuiltQuery`；
-   - 调用 `Retriever` 时传入 QA recorder，记录候选/导航/证据；
-   - `SetEvidence` 后 `GetInjectedResults()` 被 TextSearchProvider 调用时记录 `Injection.Results`；`QaSources` 生成时记录 `Injection.DisplaySources`；
-   - 零命中：不设置证据、不调用模型，记录 `Status=ZeroHit`、`FinalOutput=固定拒答`；
-   - 有命中：`RecordingChatClient` 捕获的 `ModelCallTrace.Messages` 包含会话历史 + 本轮用户问题 + 注入的参考资料消息；UI 中通过 `MessageSource` 标注哪些是 `AIContextProvider` 注入。
-5. **结束**：成功 `Completed`；零命中 `ZeroHit`；检索/模型异常 `Error` 且保留已完成步骤与异常；用户停止/取消 `Cancelled` 且保留已收到的部分流式文本。`FinalOutput` 取本轮所有 `AssistantText` 拼接（QA 零命中为固定拒答文案）。
+- **不要包装两次**（runtimeFactory 或 AgentService 中不要再次包装）。
+- `ConfirmingAIFunction` 构造、工具集合包装保持原样，不新增工具包装器。
+- 非调试模式保持现有 `chatClient` 和所有调用路径完全不变。
+
+### 5.3 `AgentService` 回合记录
+
+在 `SendAsync` / `SendKnowledgeQaAsync` / `StreamAgentUpdatesAsync` 中：
+
+1. 判断 `AgentDebugModeHelper.IsEnabled(_settings.Debug)`；开启则 `var recorder = DebugStore.BeginTrace(input, mode, BuildConfigSnapshot())`，设置 `AgentDebugContext.Current = recorder`。
+2. 记录 `AgentEventTrace`：
+   - `Status` 事件、AssistantText 增量（`Action` 或记录在 progress 包装处；优先在 `StreamAgentUpdatesAsync` 直接旁路记录 `update`，避免只看到 UI 转换后的文本）；
+   - `ToolCall` / `ToolResult`（来自 `FunctionCallContent/FunctionResultContent` 更新，与现有 UI 事件同时记录）；
+   - `Error` 事件；
+   - `QaSources` 事件：记录 `Kind="QaSources"` 与来源摘要列表（`$"[{Rank}] {DocTitle} · {SectionPath}"`）。
+3. 零命中 QA 分支：记录 `Status="zero_hit"`、`FinalOutput=固定拒答`、无 `ModelCalls`（因为未调用模型）。
+4. 正常完成：`FinalOutput` 为本轮所有 AssistantText 拼接；`Status=Completed`。
+5. 异常/取消：`Status=Error/Cancelled`，保留已收集的 `ModelCalls` 与 `Events`，记录 `Error`；`finally` 中 `DebugStore.Complete(trace)`、清空 `AgentDebugContext.Current`。
+6. `BuildConfigSnapshot()`：
+   - `_settings` 中的模式、SystemPrompt、Temperature/MaxOutputTokens；
+   - `_runOptions.Temperature` / `_runOptions.MaxOutputTokens`（经 `ModelCapabilities.Build` 收敛后的实际值；推理模型 temperature 为 null）；
+   - `CurrentModel` 显示名；
+   - `_toolRegistry.ToolSets` 快照（Id/DisplayName/Enabled/RequireConfirmation/Status/ToolNames），QA 模式下仍记录设置中的工具集配置但注意注明 QA 未挂载工具（实际请求 `ChatOptions.Tools` 为空）。
+7. Agent 未就绪（`_runtime is null`）直接发送 Error 的场景：调试开启时也可记录一条仅含 Input/Error 的 trace（可选，方便排查）。
+
+### 5.4 `AgentDebugContext` / `AgentDebugRecorder` / `AgentDebugStore`
+
+- `AgentDebugContext`：`AsyncLocal<AgentDebugRecorder?>`，`AgentService.SendAsync` 设置与清理；`RecordingChatClient` 和 `AgentService` 事件记录共用。
+- `AgentDebugRecorder`：单轮可变记录器（锁保护，UI 取快照时复制），提供 `NextModelCallIndex`、`SnapshotChatOptions`、`CaptureText`（截断并置 `Truncated`）、`AddEvent`、`Finish`。
+- `AgentDebugStore`（宿主单例）：
+  - `MaximumTraces` 读取当前生效的 `AgentDebugOptions.MaxTracesInMemory`（设置更新时同步；环境变量覆盖时使用默认/设置上限）；
+  - `BeginTrace(...)` 创建并加入列表；`Complete(trace)` 将状态置为完成，超过上限淘汰最旧；
+  - `List()` 返回倒序快照列表（TraceId、时间、模式、输入摘要、状态、耗时、模型调用数）；
+  - `TryGet(traceId)` 返回快照供窗口展示/导出；
+  - `Clear()`、`ExportJson(trace)`（手动导出时序列化）；
+  - 可选 `TraceUpdated` 事件用于窗口刷新列表；
+  - 不写磁盘。
 
 ---
 
-## 6. 安全、隐私与生命周期
+## 6. 生命周期、隐私与性能
 
-1. 默认关闭。开启时设置页与调试窗口顶部显示敏感数据提示；导出前需确认。
-2. 不记录 API Key、Authorization Header、Provider 配置中的凭证；模型显示名不含密钥。工具参数/结果可能包含业务数据，仅保存在内存，开发者自行决定是否导出。
-3. `ChatOptions` 只记录白名单字段；不整体序列化 `AdditionalProperties`。`DataContent` 只记 `MediaType` 和 `DataLength`，不记录字节。
-4. 内存数据受 `MaxTracesInMemory`（默认 20，环形淘汰）和 `MaxCapturedTextChars`（超长截断并置 `Truncated=true`）约束。
-5. 不自动写盘，不写入 `knowledge/`、`conversations/`、`settings.json`、SQLite、`AgentSession`；手动“导出 JSON”由开发者选择路径。
-6. 调试开关关闭时：不创建 `RecordingChatClient`、不包装工具、不创建 recorder、不分配 trace、不写事件；普通/QA 行为与原实现一致。
-7. 调试不改变 `QaHistoryFilters` 过滤结果，`SessionJson` 仍不含知识库证据全文；`KnowledgeQaSource.Images` 等持久化格式不变。
-8. 当前 `_isRunning` 单轮模型和 `AsyncLocal` 上下文保证并发安全；若未来支持并发多会话，每个 `SendAsync` 的 AsyncLocal 仍相互隔离，但 `AgentDebugStore` 的 trace 顺序按完成时间记录。
+1. **默认关闭**；设置页与调试窗口显示敏感数据提示。
+2. **仅内存**：`AgentDebugStore` 环形缓冲，默认保留 20 轮；应用退出清空；不写入 `knowledge/`、`conversations/`、`settings.json`、SQLite、`AgentSession`。
+3. **手动导出 JSON**：用户选路径导出；内容含提示词/工具结果，界面提示敏感信息。
+4. **不记录**：API Key、Authorization、Provider 凭证、图片二进制；`DataContent` 只记 mediaType 与长度；`ChatOptions` 只记白名单字段。
+5. **截断**：单字段超过 `MaxCapturedTextChars` 截断并置 `Truncated=true`；整条 trace 不因单字段超长崩溃。
+6. **零行为影响**：
+   - 调试关闭：不创建 wrapper、不创建 recorder、不分配 trace；
+   - 调试开启：`RecordingChatClient` 只观察并原样转发，不改变流式更新顺序、异常/取消语义；
+   - 不改变 `QaHistoryFilters`、`SessionJson` 证据过滤或 `PersistedMessage.Sources`。
+7. **MAF 升级**：`RecordingChatClient` 基于 `IChatClient` 稳定接口；消息来源标注和内容类型（FunctionCall/Result/Reasoning/Usage）在 MAF/M.E.AI 升级时回归。
 
 ---
 
@@ -640,119 +396,135 @@ public static class AgentDebugContext
 
 ### 7.1 入口
 
-- 设置窗口新增「调试」Tab：`开启开发者调试模式` 开关、敏感数据提示、内存上限、`打开调试窗口…`。
-- 主窗口标题栏：调试开启时在状态区显示 `调试` 按钮（普通模式与 QA 模式都显示），点击打开 `AgentDebugWindow`。
-- 每轮回答的助手消息（若本轮没有助手气泡，则在错误/提示消息）下方显示临时链接 `查看本轮调试`；`ChatMessageViewModel.DebugTraceId` 只在内存有效，不写入 `PersistedMessage`；重启或重建会话后链接消失。
-- 调试窗口可在未进行任何对话时打开，显示空态。
+- 设置窗口新增「调试」Tab：开关、敏感提示、内存/文本上限、`打开调试窗口…`。
+- 主窗口标题栏：调试开启时显示 `调试` 按钮（普通模式与 QA 模式都显示）。
+- 每轮助手消息/错误消息下方：若本轮存在内存 trace，显示临时链接 `查看本轮调试`。`ChatMessageViewModel.DebugTraceId` 仅内存有效，不写入 `PersistedMessage`；重启应用后失效。
 
 ### 7.2 `AgentDebugWindow`
 
+布局：
+
 ```text
 ┌ Agent 调试 ──────────────────────────────────────────────────────────────┐
-│ [刷新] [复制当前 Trace] [导出 JSON…] [清空] [关闭]                          │
-│ 提示：调试数据仅保存在本进程内存，包含问题/提示词/工具参数等敏感信息。         │
+│ [刷新] [复制当前] [导出 JSON…] [清空] [关闭]                               │
+│ 提示：调试数据仅保存在本进程内存，包含问题/提示词/工具调用结果等敏感信息。   │
 ├──────────────────────────┬───────────────────────────────────────────────┤
 │ Trace 列表（最近 N 条）    │ 详情头部                                      │
-│ 10:42:15 普通模式          │ 模式: 普通模式 | 状态: 完成 | 耗时: 1.2s        │
-│  完成 1.2s 工具:2          │ 模型调用: 2 | 工具执行: 2 | 错误: 0            │
-│ 10:40:31 知识库问答        │ ┌ 概览/时间线 | 请求与回复 | 工具调用 |          │
-│  命中 3.2s 导航:2 来源:1   │ │ 原始 JSON ┐  (+ QA 模式: 查询与候选 |         │
-│ 10:39:02 普通模式          │ │            │   树导航 | 证据装配 |            │
-│  错误 0.1s                 │ │            │   提示词注入)                    │
+│ 10:42:15 知识库 命中 3.2s │ 模式: 知识库问答 | 状态: 完成 | 耗时: 3.2s       │
+│ 10:40:31 普通 完成 1.2s   │ 模型调用: 3 | 工具事件: 2 | 错误: 0             │
+│ 10:39:02 普通 错误 0.1s   │ ┌ 概览 | 模型调用 | 原始 JSON ┐                 │
 └──────────────────────────┴───────────────────────────────────────────────┘
 ```
 
-Tab 设计（普通模式与 QA 模式共用，QA 额外显示 QA Tab）：
+**Tab 1：概览**
 
-1. **概览 / 时间线**
-   - 输入、最终输出摘要、状态、模式、模型显示名、总耗时；
-   - 配置快照：SystemPrompt、Temperature 请求值/实际值、MaxOutputTokens、启用的工具集与工具、QA 配置（若启用）；
-   - 时间线步骤列表：阶段、名称、耗时、详情（查询构建/候选/导航/证据装配/模型调用/工具确认/工具执行/最终输出），错误/取消/零命中标记。
-2. **请求与最终回复（所有模式）**
-   - 模型调用列表（支持工具循环多轮调用），每轮展开：
-     - 最终发送的 messages：role、AuthorName、来源标注（AIChatProvider/ChatHistory/External）、正文；QA 注入消息高亮标注“临时注入，不进入会话”；
-     - ChatOptions：Instructions、Temperature、MaxOutputTokens、Tools 列表名称/描述、ResponseFormat；
-     - 回复：正文（流式合并）、reasoning（折叠）、`FunctionCall`/`FunctionResult` 内容、usage（如提供）、错误/取消、首字/总耗时。
-   - QA 模式额外有「提示词注入」信息（可合并在 QA 专属 Tab，见下）。
-3. **工具调用（所有模式）**
-   - 顶部：本轮挂载工具列表/工具集（名称、描述、是否需确认）；QA 模式显示“未挂载通用工具”。
-   - 表格/卡片：序号、工具名、所属工具集、参数、是否需要确认、确认结果（允许/拒绝/未要求）、确认耗时、执行结果、异常、耗时。
-   - 与模型侧 FunctionCall 对应关系：显示 CallId（如可获得）或按顺序对应；用户拒绝时红色标记 `已拒绝，未执行`。
-   - 无工具调用时显示空态说明。
-4. **知识库专属 Tab（仅 `Mode=KnowledgeQa` 且存在 QA trace 时显示）**
-   - **查询与候选**：原始输入/最近追问/最终 query；BM25 tokens、`MATCH` 表达式、命中文档顺序；非 BM25 全量候选；被排除文档及原因。
-   - **树导航**：按文档、深度、尝试次数展示 frontier 表、system/user prompt、raw response、解析结果、非法 ID、parse error、重试/降级标记、耗时。
-   - **证据装配**：选入来源（Rank、文档、版本、章节、定位、字符数、图片 ID/Caption、Reason，展开可见完整父块文本）；跳过列表及原因；预算总计、Degraded 标记。
-   - **提示词与注入**：`Instructions`、`ContextPrompt`、`CitationsPrompt`、每条 `TextSearchResult` 预览、`DisplaySources`（=QaSources 事件内容），以及图片 Markdown 引用说明。
-5. **原始 JSON**
-   - 当前 trace 完整 JSON（只读、可复制、可导出）；导出前提示敏感信息；`DataContent` 无字节、无密钥。
-6. **trace 列表**
-   - 显示时间、模式（普通/知识库）、问题摘要、状态、耗时、工具调用数（普通模式）/导航调用数/来源数（QA 模式）。
-   - 支持按模式筛选（可选二期）；窗口打开期间新 trace 可手动刷新，或监听 `DebugStore.TraceUpdated` 刷新列表（详情不强制实时刷新，避免流式高频重绘）。
+- 输入、最终输出、状态、模式、模型显示名、总耗时。
+- 配置快照：SystemPrompt、Temperature 请求值/实际值、MaxOutputTokens、工具集/工具配置列表；QA 模式标注“知识库问答模式：未挂载通用工具”。
+- 事件时间线：按顺序显示 `Status / AssistantText / ToolCall / ToolResult / Error / QaSources`，工具事件高亮；最后一个事件后显示最终输出与错误。
+- 零命中：显示固定拒答文案、模型调用数 0。
 
-界面交互：
+**Tab 2：模型调用**
 
-- 选择列表项后加载快照；长文本用只读 `TextBox`（自动换行/滚动）方便复制；各长 section 可折叠。
-- 一键复制当前 tab 文本；导出 JSON 使用 `SaveFileDialog`，默认文件名 `rackagent-debug-{time}-{traceId}.json`。
-- “清空”仅清内存 trace，需确认。
+- 调用列表（Index、流式/非流式标签、耗时、首字耗时、错误/取消标记）；点击展开详情：
+  - **实际请求 messages**：逐条显示 role、AuthorName、来源标注（如 AIContextProvider/ChatHistory/External）、正文；`FunctionCallContent`/`FunctionResultContent` 以不同颜色/卡片显示名称、参数、结果；QA 注入消息标注“AI 上下文注入（不进入会话）”。
+  - **ChatOptions**：Instructions（折叠显示）、Temperature、MaxOutputTokens、Tools（工具名/描述列表；QA 为 0 个）、ResponseFormat。
+  - **模型响应**：正文、reasoning（可折叠）、FunctionCall/FunctionResult 内容、Usage、错误/取消、耗时。
+- QA 模式下，树导航调用会以 **非流式调用** 形式出现（system/user prompt 中可见候选目录节点），生成调用以 **流式调用** 形式出现（messages 中可见 `[资料 n]` 证据与图片 ID/描述）。普通模式下工具循环会表现为多次流式调用：第一次响应包含 FunctionCall，后续调用 messages 中包含 tool result 消息。
+
+**Tab 3：原始 JSON**
+
+- 当前 trace 的完整 JSON 只读文本，可复制/导出；无密钥、无图片字节。
+
+交互细节：
+
+- 选中列表项后展示快照；窗口打开期间允许手动刷新列表；长文本用只读 `TextBox`（自动换行/滚动）方便复制。
+- 导出 JSON 使用 `SaveFileDialog`，默认文件名 `rackagent-debug-{yyyyMMdd-HHmmss}-{traceId}.json`。
+- 无 trace 时显示空态说明；清空需确认。
 
 ---
 
-## 8. 测试与验收（计划）
+## 8. 文件改动清单
 
-### 8.1 自动化测试
+| 文件 | 改动 |
+|---|---|
+| `RackAgent/Models/AgentDebugOptions.cs`（新） | 调试配置 + `Clone()`/`Validate()` |
+| `RackAgent/Models/AppSettings.cs` | 顶层 `Debug` 属性；`Clone()` 复制 |
+| `RackAgent/appsettings.json` | 增加 `RackAgent.Debug` 默认节 |
+| `RackAgent/Services/SettingsStore.cs` | 缺少 `Debug` 节时继承默认；读取容错 |
+| `RackAgent/ViewModels/SettingsViewModel.cs`、`Views/SettingsWindow.xaml` | 全局「调试」Tab，保存保留/校验 `Debug` |
+| `RackAgent/Diagnostics/AgentDebugModels.cs`（新） | 第 4 节精简 DTO |
+| `RackAgent/Services/AgentDebugModeHelper.cs`（新） | `IsEnabled(AgentDebugOptions)`：设置开关或 `RACKAGENT_DEBUG=1` |
+| `RackAgent/Services/AgentDebugContext.cs`（新） | `AsyncLocal<AgentDebugRecorder?>` |
+| `RackAgent/Services/AgentDebugRecorder.cs`（新） | 单轮记录、ChatOptions 白名单快照、文本截断、事件追加、完成 |
+| `RackAgent/Services/AgentDebugStore.cs`（新） | 内存环形缓冲、列表/详情快照、清空、导出 JSON |
+| `RackAgent/Services/RecordingChatClient.cs`（新） | 透明包装 `IChatClient`，捕获非流式/流式调用与响应内容 |
+| `RackAgent/Services/AgentFactory.cs` | 调试开启时包装一次 `effectiveClient`，用于 QA runtime/engine 与 `AsAIAgent`；普通模式与 QA 模式共用；工具/确认包装保持原样 |
+| `RackAgent/Services/AgentService.cs` | `SendAsync` 创建/结束 trace；设置 `AgentDebugContext.Current`；记录输入、模式、配置快照、Agent 事件、最终输出、零命中、错误/取消 |
+| `RackAgent/Services/KnowledgeQaRuntimeFactory.cs` | 接收 `effectiveClient` 设置 `engine.ChatClient`（现有逻辑基本不变，仅确保包装后的 client 传入） |
+| `RackAgent/Services/IDialogService.cs`、`Views/DialogService.cs` | 增加 `ShowAgentDebugAsync(string? traceId = null)` |
+| `RackAgent/ViewModels/AgentDebugViewModel.cs`（新） | trace 列表/选中详情/复制/导出/清空/刷新命令 |
+| `RackAgent/Views/AgentDebugWindow.xaml(.cs)`（新） | 全局调试窗口（概览/模型调用/原始 JSON） |
+| `RackAgent/ViewModels/ChatMessageViewModel.cs`、`MainViewModel.cs` | 内存 `DebugTraceId`（非持久化）；发送开始/结束挂到助手或错误消息；`MainWindow` 显示“查看本轮调试” |
+| `RackAgent/Views/MainWindow.xaml(.cs)` | 标题栏全局 `调试` 按钮（调试开启时可见） |
+| `RackAgent/App.xaml.cs` | 注册 `AgentDebugStore`、`AgentDebugViewModel` |
 
-1. **关闭调试时零回归**
-   - `Debug.Enabled=false`：普通模式工具挂载/调用、QA 模式证据注入与历史过滤、现有全部测试不变；不调用 `RecordingChatClient`/`DebuggingAIFunction`；`AgentDebugStore` 为空。
-2. **普通模式采集**
-   - 用假 `IChatClient` 返回文本：trace `Mode=Normal`、`Input`、`Config`（SystemPrompt、temperature/max tokens、工具集配置）、`ModelCalls[0].Messages`（含 system/instructions、会话历史、用户输入）、`Options`、`ResponseText`、`FinalOutput`、状态与耗时。
-   - 工具调用（需确认与不需确认各一个）：假模型先输出 `FunctionCallContent`，工具实际执行后输出最终回答；断言 trace 中有对应 `ToolInvocations`（工具名、参数、确认结果、结果、耗时）及多轮 `ModelCalls`；确认弹窗返回拒绝时工具不执行、`Denied=true`、返回拒绝文案；工具抛异常时记录 `Error` 且错误仍正常回传给模型/UI。
-   - 工具配置快照：启用/禁用/失败工具集状态正确；QA 模式挂载工具列表为空。
-   - 取消/模型异常：状态 `Cancelled/Error`，保留已收到的部分文本与异常信息，不产生未完成等待。
+**不改：**
+
+- `RackAgent.KnowledgeQa` 内所有检索/树导航/存储代码；
+- `ConfirmingAIFunction.cs`；
+- 会话持久化格式、`QaHistoryFilters`、`AgentSession` 行为。
+
+---
+
+## 9. 测试与验收（计划）
+
+### 9.1 自动化测试
+
+1. **调试关闭零影响**
+   - `Debug.Enabled=false`：`AgentFactory` 不包装 `IChatClient`；不产生 trace；普通模式工具、QA 证据注入/过滤、现有测试全部不变。
+2. **普通模式采集（假 `IChatClient`）**
+   - 文本回复：trace 含 `Mode=Normal`、`Input`、配置快照（SystemPrompt、实际 temperature/max tokens、工具配置）、`ModelCalls[1]` 的最终 messages（instructions/历史/用户问题）、ChatOptions、`ResponseText`、`Events`、`FinalOutput`、`Completed`。
+   - 工具调用：假模型返回 `FunctionCallContent`，工具执行后返回最终文本（多轮模型调用）；断言 trace 记录：
+     - 第一轮 `ResponseContents` 中的工具名/参数/CallId；
+     - Agent 事件 `ToolCall`/`ToolResult`；
+     - 后续 `ModelCalls` 的 messages 中包含工具结果（及确认拒绝时的拒绝文案）；
+     - 最终输出。
+   - 模型异常/取消：`Status=Error/Cancelled`，保留已有调用/事件/部分文本。
 3. **QA 模式采集**
-   - 命中问题：`KnowledgeQa.Query/Candidates/Navigations/Evidence/Injection` 完整；导航 prompt 只含目录级信息不含父块正文；最终 `ModelCalls[0].Messages` 包含 `[资料 1]`、父块、图片 ID/Caption；`Injection.DisplaySources` 与 `QaSources` 事件一致。
-   - 零命中：`Status=ZeroHit`，`KnowledgeQa` 记录候选/空选择，`ModelCalls` 为空（无生成调用），`FinalOutput` 为固定拒答；`SessionJson` 未变化。
-   - 导航重试/词面回退/最大深度降级：`Navigations` 有 Attempt=2/`UsedLexicalFallback`/`Degraded` 对应记录。
-   - 证据预算裁剪/跳过：`Skipped` 记录 topk/budget 等原因。
+   - 命中问题：同一 `RecordingChatClient` 记录非流式导航调用（prompt 含目录级节点、响应为模型 JSON）与流式生成调用（messages 含 `[资料 n]`、父块、图片 ID/描述）；`Events` 含 `Status`/`AssistantText`/`QaSources`；`FinalOutput` 正确；`SessionJson` 仍不含证据原文。
+   - 零命中：`Status=ZeroHit`，`ModelCalls` 为空（或仅包含导航空选择调用；无生成调用），`FinalOutput` 为固定拒答；`Events` 不含 `QaSources`。
 4. **安全与存储**
-   - trace JSON 不含 API Key；`DataContent` 无字节；`ChatOptions` 无 `AdditionalProperties`；调试开启问答后 `SessionJson` 仍不含证据原文；`knowledge/` 与 `conversations/` 不出现 trace 内容；应用重启后内存 trace 为空。
-5. **配置兼容**
-   - 旧 settings.json 无 `Debug` → 继承 appsettings 默认 `Enabled=false`；`SettingsViewModel.SaveAsync` 只改模型/工具时保留 `Debug`；`MaxTracesInMemory` 越界校验失败不保存/不关窗。
-   - `AppSettings.Clone()` 深拷贝 `Debug`。
-6. **日志上限**
-   - 连续超过 `MaxTracesInMemory` 轮仅保留最新 N 条；单字段超出 `MaxCapturedTextChars` 截断且 `Truncated=true`。
+   - 导出的 JSON 不含 API Key；`DataContent` 只有 mediaType/长度；`ChatOptions` 无敏感扩展字段；不生成 `knowledge/`/会话文件内容；重启后 `AgentDebugStore` 为空。
+5. **配置**
+   - 旧 settings.json 无 `Debug` 继承 appsettings 默认（`Enabled=false`）；保存其他页后 `Debug` 不丢；数值越界校验失败不保存/不关窗；`AppSettings.Clone()` 深拷贝。
+6. **容量限制**
+   - 超过 `MaxTracesInMemory` 后只保留最新 N 条；超过 `MaxCapturedTextChars` 截断且 `Truncated=true`。
 7. **UI 冒烟**
-   - `AgentDebugWindow` 可在 STA 构造；无 trace 空态、普通模式 trace（无 QA Tab）、QA trace（有 QA Tab）、工具调用展示/复制/导出不抛异常；主窗口入口/消息调试链接在关闭调试时不显示；设置页「调试」Tab 构造正常。
+   - `AgentDebugWindow` 可在 STA 构造；无 trace 空态；普通模式 trace 与 QA trace 在“模型调用”中均正确显示；工具事件高亮；复制/导出按钮不抛异常；调试关闭时主窗口不显示 `调试` 入口。
 
-### 8.2 真实模型联调验收
+### 9.2 真实联调验收
 
-- 配置 DeepSeek 等真实模型：
-  1. 普通模式问一个会触发时间/数学工具的问题（临时开启工具确认/允许）：调试窗口能看到系统提示词、模型请求、模型输出的 FunctionCall、工具参数/结果、第二次模型调用的最终回答，以及确认弹窗结果。
-  2. 知识库问答模式问一个有命中的问题：调试窗口看到查询构建、BM25/候选、每层导航 prompt/原始回复、证据装配、最终注入后的生成请求（含 `[资料 n]` 与可引用图片列表）、模型回复与 `QaSources`。
-  3. 零命中问题：`Status=ZeroHit`，无生成模型调用，固定拒答。
-  4. 导出一份 trace JSON，确认结构可解析、无 Key、无图片字节。
-
----
-
-## 9. 实施顺序（建议）
-
-1. `AgentDebugOptions` + 设置页/`AppSettings`/`SettingsStore` 接线与测试。
-2. 宿主 DTO/Recorder/Store/Context；`AgentService` 输入/输出/状态/配置快照/零命中与错误采集。
-3. `RecordingChatClient` + `AgentFactory` 包装（普通 + QA）+ 普通模式模型调用采集。
-4. `DebuggingAIFunction` + `ConfirmingAIFunction` 旁路 + 工具调用/确认/结果采集与测试。
-5. 知识库子 trace 模型 + `KnowledgeQaRetriever`/`TreeNavigator`/`KnowledgeQaRuntime` 埋点（复用现有 QA 流程测试）。
-6. `AgentDebugViewModel` + `AgentDebugWindow` + 设置/主窗口/消息入口 + UI 冒烟测试。
-7. 真实模型联调（普通模式工具调用 + QA 图文流程）+ Release 构建验证。
+- 使用真实模型：
+  1. 普通模式开启工具调用：调试窗口能看到系统提示词、工具 schema、模型返回的 FunctionCall、工具结果、后续模型调用与最终回答。
+  2. 知识库问答模式：调试窗口能看到非流式导航调用的 prompt/JSON 回复、流式生成调用中的 `[资料 n]` 证据、图片 ID/描述、最终回复与 `QaSources` 事件。
+  3. 零命中问题：模型调用中无生成调用，状态为零命中。
+  4. 导出的 JSON 结构完整、无密钥。
 
 ---
 
-## 10. 风险与注意事项
+## 10. 实施顺序
 
-1. **全局包装不能改变行为**：`RecordingChatClient` 必须逐条转发流式更新，不能缓冲/丢弃 reasoning/function 内容；`DebuggingAIFunction`/`ConfirmingAIFunction` 必须保留原异常语义与拒绝文案；调试关闭时完全不进入包装路径。
-2. **工具参数与结果敏感**：普通模式工具可能读写文件或访问外部系统，参数/结果进入内存 trace；必须保留开关提示、默认只存内存、手动导出确认。
-3. **确认弹窗线程**：`ConfirmingAIFunction` 确认回调发生在工具执行线程/UI 调度；调试记录只做旁路写内存，不能阻塞或改变确认结果。
-4. **AsyncLocal 生命周期**：`AgentService.SendAsync` 必须在 `finally` 中清空 `AgentDebugContext.Current`；嵌套调用（QA 导航直接调用 IChatClient）不经过生成 wrapper，避免把导航调用误记入 `ModelCalls`。
-5. **模型工具循环多调用**：`ModelCalls` 按 Index 追加；`ToolInvocations` 独立按执行顺序追加；UI 不能假设只有一次模型调用。
-6. **MAF 升级**：`RecordingChatClient` 基于 `IChatClient` 稳定接口；`FunctionCallContent/FunctionResultContent/UsageContent` 与 `ChatMessageExtensions` 在升级 MAF/M.E.AI 后需回归；`ConfirmingAIFunction` 使用 `DelegatingAIFunction`，同样回归。
-7. **性能**：调试开启时保留 JSON 序列化快照/流式累积会增加内存与 CPU，但默认关闭；限制 trace 数与文本长度，导出时序列化快照避免 UI 卡顿。
-8. **QA 与普通模式共享数据模型但不强耦合**：Core 的 `KnowledgeQaTrace` 只通过宿主 `AgentDebugTrace.KnowledgeQa?` 引用；普通模式不加载/创建任何知识库 trace 结构。
+1. `AgentDebugOptions` + `AppSettings` / `appsettings.json` / `SettingsStore` / `SettingsViewModel` / 设置页「调试」Tab + 测试。
+2. `AgentDebugModels`、`AgentDebugContext`、`AgentDebugRecorder`、`AgentDebugStore`、`AgentDebugModeHelper`。
+3. `RecordingChatClient` + `AgentFactory` 单次包装 + `AgentService` 回合/事件/配置快照/状态采集 + 测试（普通模式及 QA 模式）。
+4. `AgentDebugViewModel` + `AgentDebugWindow` + `IDialogService` + 主窗口入口/消息调试链接 + UI 冒烟测试。
+5. 真实模型联调 + Release 构建验证。
+
+---
+
+## 11. 已知限制与后续可选扩展
+
+1. 首期不提供知识库内部检索决策细节（BM25、候选过滤、树导航解析结果、证据跳过原因）；如排查需要，后续可在不改变本架构的前提下增加少量可选摘要字段（query、候选 docId 列表、选中的 nodeId/sectionPath）。
+2. 首期不结构化记录工具确认弹窗允许/拒绝；工具拒绝文案会体现在模型请求/响应的 tool result 消息中。需要时可通过装饰 `IToolConfirmationService` 轻量补充。
+3. 首期不记录入库过程中的树生成/caption 模型调用（因为导入不在 Agent 回合 trace 内）；后续可将 `RecordingChatClient` 的 recorder 上下文扩展到入库作业。
+4. QA 导航调用与生成调用通过“非流式/流式 + 调用顺序 + 内容”区分，首期不添加显式阶段标签；如需精确分组可后续加一个 `AsyncLocal` 阶段标记。
