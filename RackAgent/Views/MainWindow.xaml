@@ -525,11 +525,42 @@
                                                     </Style.Triggers>
                                                 </Style>
                                             </Grid.Style>
-                                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="14">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
+                                            <TextBox Text="{Binding Text, Mode=OneWay}"
+                                                     IsReadOnly="True"
+                                                     IsReadOnlyCaretVisible="False"
+                                                     IsUndoEnabled="False"
+                                                     IsTabStop="False"
+                                                     AcceptsReturn="True"
+                                                     TextWrapping="Wrap"
+                                                     VerticalScrollBarVisibility="Disabled"
+                                                     HorizontalScrollBarVisibility="Disabled"
+                                                     BorderThickness="0"
+                                                     Background="Transparent"
+                                                     Padding="0"
+                                                     FontSize="14"
+                                                     FocusVisualStyle="{x:Null}"
+                                                     PreviewMouseWheel="MessageText_PreviewMouseWheel">
+                                                <TextBox.Style>
+                                                    <Style TargetType="TextBox">
                                                         <Setter Property="Visibility" Value="Visible" />
+                                                        <Setter Property="Foreground" Value="#0F172A" />
+                                                        <Setter Property="SelectionBrush" Value="#2563EB" />
+                                                        <Setter Property="SelectionOpacity" Value="0.25" />
                                                         <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.User}">
+                                                                <Setter Property="Foreground" Value="White" />
+                                                                <Setter Property="SelectionBrush" Value="#1E3A8A" />
+                                                                <Setter Property="SelectionOpacity" Value="0.75" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Tool}">
+                                                                <Setter Property="Foreground" Value="#92400E" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Error}">
+                                                                <Setter Property="Foreground" Value="#991B1B" />
+                                                            </DataTrigger>
+                                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Info}">
+                                                                <Setter Property="Foreground" Value="#4338CA" />
+                                                            </DataTrigger>
                                                             <MultiDataTrigger>
                                                                 <MultiDataTrigger.Conditions>
                                                                     <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
@@ -539,8 +570,8 @@
                                                             </MultiDataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
+                                                </TextBox.Style>
+                                            </TextBox>
                                             <views:MarkdownView Markdown="{Binding Text, Mode=OneWay}"
                                                                 Sources="{Binding Sources, Mode=OneWay}">
                                                 <views:MarkdownView.Style>

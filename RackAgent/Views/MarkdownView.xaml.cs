@@ -79,6 +79,17 @@ public partial class MarkdownView : UserControl
         Viewer.Document = MarkdownFlowDocumentRenderer.Render(Markdown ?? string.Empty, resolver.Resolve);
     }
 
+    private void SelectAll_Click(object sender, RoutedEventArgs e)
+    {
+        if (Viewer.Document is not null)
+        {
+            Viewer.Selection.Select(Viewer.Document.ContentStart, Viewer.Document.ContentEnd);
+        }
+
+        Viewer.Focus();
+        e.Handled = true;
+    }
+
     private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         if (e.Handled)

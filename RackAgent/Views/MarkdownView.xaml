@@ -9,7 +9,20 @@
                               IsToolBarVisible="False"
                               VerticalScrollBarVisibility="Disabled"
                               HorizontalScrollBarVisibility="Disabled"
-                              Focusable="False"
+                              IsSelectionEnabled="True"
+                              IsInactiveSelectionHighlightEnabled="True"
+                              SelectionBrush="#2563EB"
+                              SelectionOpacity="0.25"
+                              Focusable="True"
                               HorizontalAlignment="Stretch"
-                              VerticalAlignment="Stretch" />
+                              VerticalAlignment="Stretch">
+        <FlowDocumentScrollViewer.ContextMenu>
+            <ContextMenu>
+                <MenuItem Header="复制"
+                          Command="ApplicationCommands.Copy"
+                          CommandTarget="{Binding PlacementTarget, RelativeSource={RelativeSource AncestorType=ContextMenu}}" />
+                <MenuItem Header="全选" Click="SelectAll_Click" />
+            </ContextMenu>
+        </FlowDocumentScrollViewer.ContextMenu>
+    </FlowDocumentScrollViewer>
 </UserControl>
