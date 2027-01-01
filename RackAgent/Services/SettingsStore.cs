@@ -38,6 +38,11 @@ public sealed class SettingsStore : ISettingsStore
                     loaded.ToolSets = NormalizeLegacyIds(loaded.ToolSets);
                     loaded.ToolSets = MergeToolSets(defaults.ToolSets, loaded.ToolSets);
                     EnsureKnowledgeQa(loaded, defaults, json);
+                    if (!HasJsonProperty(json, "EnableThinking"))
+                    {
+                        loaded.EnableThinking = defaults.EnableThinking;
+                    }
+
                     settings = loaded;
                     EnsureModels(settings, defaults);
                     return settings;
@@ -61,24 +66,30 @@ public sealed class SettingsStore : ISettingsStore
     /// </summary>
     private static void EnsureKnowledgeQa(AppSettings loaded, AppSettings defaults, string rawJson)
     {
-        var hasSection = false;
+        var hasSection = HasJsonProperty(rawJson, "KnowledgeQa");
+
+        loaded.KnowledgeQa = hasSection && loaded.KnowledgeQa is not null
+            ? loaded.KnowledgeQa
+            : defaults.KnowledgeQa.Clone();
+        loaded.KnowledgeQa.Normalize();
+    }
+
+    private static bool HasJsonProperty(string rawJson, string propertyName)
+    {
         try
         {
             using var document = JsonDocument.Parse(rawJson);
             if (document.RootElement.ValueKind == JsonValueKind.Object)
             {
-                hasSection = document.RootElement.EnumerateObject()
-                    .Any(property => string.Equals(property.Name, "KnowledgeQa", StringComparison.OrdinalIgnoreCase));
+                return document.RootElement.EnumerateObject()
+                    .Any(property => string.Equals(property.Name, propertyName, StringComparison.OrdinalIgnoreCase));
             }
         }
         catch
         {
         }
 
-        loaded.KnowledgeQa = hasSection && loaded.KnowledgeQa is not null
-            ? loaded.KnowledgeQa
-            : defaults.KnowledgeQa.Clone();
-        loaded.KnowledgeQa.Normalize();
+        return false;
     }
 
     private void EnsureModels(AppSettings settings, AppSettings defaults)

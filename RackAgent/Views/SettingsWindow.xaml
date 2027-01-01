@@ -184,6 +184,22 @@
                         <TextBlock Text="最大输出 Token" Style="{StaticResource FieldRackelStyle}" />
                         <TextBox Text="{Binding MaxOutputTokens, UpdateSourceTrigger=PropertyChanged}"
                                  Style="{StaticResource FieldInputStyle}" />
+
+                        <TextBlock Text="模型思考（推理）" Style="{StaticResource FieldRackelStyle}" />
+                        <Grid Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ToggleButton Grid.Column="0"
+                                          Style="{StaticResource SwitchToggleStyle}"
+                                          IsChecked="{Binding EnableThinking, Mode=TwoWay}"
+                                          VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="启用默认模型思考" Margin="10,0,0,0"
+                                       VerticalAlignment="Center" FontSize="13" Foreground="#334155" />
+                        </Grid>
+                        <TextBlock Text="默认关闭以降低首 token 延迟和耗时；对支持思考参数的模型（如 DeepSeek）生效，不支持该参数的模型会自动忽略。"
+                                   FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,16" />
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
@@ -477,6 +493,60 @@
                                   Margin="0,0,0,6" />
                         <TextBlock Text="json：仅 JSON 基础层；sqlite：JSON + SQLite 派生索引；sqlite_bm25：SQLite + FTS5 文档级 BM25 初筛（需 SQLite 支持 FTS5）。保存后会按新存储类型自动重建或移除派生索引。"
                                    FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,16" />
+
+                        <TextBlock Text="知识库读取模型（树导航）" Style="{StaticResource FieldRackelStyle}" />
+                        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"
+                                CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ToggleButton Grid.Column="0"
+                                                  Style="{StaticResource SwitchToggleStyle}"
+                                                  IsChecked="{Binding UseDefaultRetrievalModel, Mode=TwoWay}"
+                                                  VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="使用全局默认模型" Margin="10,0,0,0"
+                                               VerticalAlignment="Center" FontSize="13" Foreground="#334155" />
+                                </Grid>
+                                <Grid IsEnabled="{Binding IsRetrievalModelSelectionEnabled}" Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0">
+                                        <TextBlock Text="提供商" Style="{StaticResource CardRackelStyle}" />
+                                        <ComboBox Padding="6"
+                                                  ItemsSource="{Binding Providers}"
+                                                  SelectedItem="{Binding SelectedRetrievalProvider, Mode=TwoWay}"
+                                                  DisplayMemberPath="Name" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2">
+                                        <TextBlock Text="模型" Style="{StaticResource CardRackelStyle}" />
+                                        <ComboBox Padding="6"
+                                                  ItemsSource="{Binding SelectedRetrievalProvider.Models}"
+                                                  SelectedItem="{Binding SelectedRetrievalModel, Mode=TwoWay}"
+                                                  DisplayMemberPath="ModelName" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,0,0,6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ToggleButton Grid.Column="0"
+                                                  Style="{StaticResource SwitchToggleStyle}"
+                                                  IsChecked="{Binding RetrievalModelEnableThinking, Mode=TwoWay}"
+                                                  VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="启用读取模型思考" Margin="10,0,0,0"
+                                               VerticalAlignment="Center" FontSize="13" Foreground="#334155" />
+                                </Grid>
+                                <TextBlock Text="读取模型只用于知识库检索与树导航，可单独选择更快的非思考模型以降低检索耗时；未配置或使用默认模型时沿用全局默认模型。思考默认关闭。"
+                                           FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
 
                         <TextBlock Text="当前知识库状态" Style="{StaticResource FieldRackelStyle}" />
                         <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"

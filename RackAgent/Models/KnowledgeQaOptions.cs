@@ -27,6 +27,12 @@ public sealed class KnowledgeQaOptions
 
     public ModelReference? CaptionModel { get; set; }
 
+    /// <summary>知识库读取/导航模型；为 null 时使用全局默认模型。</summary>
+    public ModelReference? RetrievalModel { get; set; }
+
+    /// <summary>知识库读取模型是否启用思考；默认关闭以降低检索耗时。</summary>
+    public bool RetrievalModelEnableThinking { get; set; } = false;
+
     public string? ModuleFilter { get; set; }
 
     /// <summary>归一化可空白/大小写无关的字段。非法 StorageType 保留原值以便校验报错。</summary>
@@ -74,6 +80,11 @@ public sealed class KnowledgeQaOptions
             return "MinImageSide 必须在 0 到 512 之间。";
         }
 
+        if (RetrievalModel is not null && RetrievalModel.IsEmpty)
+        {
+            return "知识库读取模型配置不完整：请选择提供商和模型，或留空使用默认模型。";
+        }
+
         return null;
     }
 
@@ -89,6 +100,8 @@ public sealed class KnowledgeQaOptions
         MinImageSide = MinImageSide,
         RenderPageImages = RenderPageImages,
         CaptionModel = CaptionModel?.Clone(),
+        RetrievalModel = RetrievalModel?.Clone(),
+        RetrievalModelEnableThinking = RetrievalModelEnableThinking,
         ModuleFilter = ModuleFilter,
     };
 }

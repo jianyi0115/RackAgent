@@ -76,23 +76,32 @@ public sealed class KnowledgeQaConfigTests : IDisposable
     {
         var original = new AppSettings
         {
+            EnableThinking = true,
             KnowledgeQa = new KnowledgeQaOptions
             {
                 Enabled = true,
                 StorageType = "sqlite",
                 TopKChapters = 2,
                 CaptionModel = new ModelReference { ProviderId = "p", ModelId = "m" },
+                RetrievalModel = new ModelReference { ProviderId = "nav", ModelId = "fast" },
+                RetrievalModelEnableThinking = true,
             },
         };
 
         var clone = original.Clone();
+        clone.EnableThinking = false;
         clone.KnowledgeQa.Enabled = false;
         clone.KnowledgeQa.TopKChapters = 5;
         clone.KnowledgeQa.CaptionModel!.ModelId = "other";
+        clone.KnowledgeQa.RetrievalModel!.ModelId = "other-nav";
+        clone.KnowledgeQa.RetrievalModelEnableThinking = false;
 
+        Assert.True(original.EnableThinking);
         Assert.True(original.KnowledgeQa.Enabled);
         Assert.Equal(2, original.KnowledgeQa.TopKChapters);
         Assert.Equal("m", original.KnowledgeQa.CaptionModel!.ModelId);
+        Assert.Equal("fast", original.KnowledgeQa.RetrievalModel!.ModelId);
+        Assert.True(original.KnowledgeQa.RetrievalModelEnableThinking);
         Assert.Equal("sqlite", original.KnowledgeQa.StorageType);
     }
 
@@ -119,6 +128,9 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         Assert.Equal(4, settings.KnowledgeQa.TopKChapters);
         Assert.Equal(2, settings.KnowledgeQa.MaxCandidateDocs);
         Assert.Equal(80, settings.KnowledgeQa.MinImageSide);
+        Assert.False(settings.EnableThinking);
+        Assert.Null(settings.KnowledgeQa.RetrievalModel);
+        Assert.False(settings.KnowledgeQa.RetrievalModelEnableThinking);
     }
 
     [Fact]
@@ -237,6 +249,78 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         await viewModel.SaveCommand.ExecuteAsync(null);
         Assert.True(closed);
         Assert.Equal("sqlite_bm25", store.Load().KnowledgeQa.StorageType);
+    }
+
+    [Fact]
+    public async Task SettingsViewModel_RetrievalModelAndThinkingSettings_LoadSaveAndValidate()
+    {
+        var store = new SettingsStore(BuildConfiguration(), new FakeCredentialStore());
+        store.Save(store.Load());
+        var agentService = new FakeAgentService();
+        var viewModel = new SettingsViewModel(
+            store,
+            new FakeCredentialStore(),
+            new FakeToolSetRegistry(),
+            agentService,
+            new FakeModelCatalogService());
+        viewModel.Load();
+
+        Assert.True(viewModel.UseDefaultRetrievalModel);
+        Assert.False(viewModel.EnableThinking);
+        Assert.False(viewModel.RetrievalModelEnableThinking);
+
+        // 未选择读取模型时不能保存
+        var before = File.ReadAllText(store.SettingsFilePath);
+        viewModel.UseDefaultRetrievalModel = false;
+        Assert.Equal("p", viewModel.SelectedRetrievalProvider!.Id);
+        Assert.Equal("m", viewModel.SelectedRetrievalModel!.ModelName);
+        viewModel.SelectedRetrievalProvider = null;
+        viewModel.SelectedRetrievalModel = null;
+        bool? closed = null;
+        viewModel.RequestClose += result => closed = result;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.Null(closed);
+        Assert.Contains("知识库读取模型", viewModel.StatusMessage);
+        Assert.Equal(before, File.ReadAllText(store.SettingsFilePath));
+
+        // 选择提供商/模型，并开启通用思考与读取模型思考
+        viewModel.SelectedRetrievalProvider = viewModel.Providers[0];
+        viewModel.SelectedRetrievalModel = viewModel.SelectedRetrievalProvider!.Models[0];
+        viewModel.RetrievalModelEnableThinking = true;
+        viewModel.EnableThinking = true;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.True(closed);
+        var saved = store.Load();
+        Assert.True(saved.EnableThinking);
+        Assert.Equal("p", saved.KnowledgeQa.RetrievalModel!.ProviderId);
+        Assert.Equal("m", saved.KnowledgeQa.RetrievalModel.ModelId);
+        Assert.True(saved.KnowledgeQa.RetrievalModelEnableThinking);
+
+        // 重新加载后恢复控件状态；只改其他字段时仍保留读取模型与思考配置
+        viewModel.Load();
+        Assert.False(viewModel.UseDefaultRetrievalModel);
+        Assert.Equal("p", viewModel.SelectedRetrievalProvider!.Id);
+        Assert.Equal("m", viewModel.SelectedRetrievalModel!.ModelName);
+        Assert.True(viewModel.RetrievalModelEnableThinking);
+        Assert.True(viewModel.EnableThinking);
+
+        viewModel.SystemPrompt = "changed prompt";
+        closed = null;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.True(closed);
+        var preserved = store.Load();
+        Assert.Equal("m", preserved.KnowledgeQa.RetrievalModel!.ModelId);
+        Assert.True(preserved.KnowledgeQa.RetrievalModelEnableThinking);
+        Assert.True(preserved.EnableThinking);
+
+        // 切回使用默认模型：RetrievalModel 置空
+        viewModel.UseDefaultRetrievalModel = true;
+        closed = null;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.True(closed);
+        var defaulted = store.Load();
+        Assert.Null(defaulted.KnowledgeQa.RetrievalModel);
     }
 
     [Fact]

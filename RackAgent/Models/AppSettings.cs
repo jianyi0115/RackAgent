@@ -14,6 +14,9 @@ public sealed class AppSettings
 
     public int MaxOutputTokens { get; set; } = 1024;
 
+    /// <summary>默认模型是否启用思考（推理）；默认关闭。</summary>
+    public bool EnableThinking { get; set; } = false;
+
     public List<ToolSetConfig> ToolSets { get; set; } = new();
 
     public KnowledgeQaOptions KnowledgeQa { get; set; } = new();
@@ -34,6 +37,7 @@ public sealed class AppSettings
         SystemPrompt = SystemPrompt,
         Temperature = Temperature,
         MaxOutputTokens = MaxOutputTokens,
+        EnableThinking = EnableThinking,
         ToolSets = ToolSets
             .Select(set => new ToolSetConfig
             {

@@ -34,11 +34,13 @@ public sealed class KnowledgeQaRuntimeFactory
         // 普通模式不做知识库初始化/校验，但把当前默认模型与配置交给知识库窗口的导入/重建使用
         ApplyOptions(settings.KnowledgeQa);
         _engine.ChatClient = chatClient;
+        _engine.NavigationChatClient = null;
         _engine.CaptionClient = null;
     }
 
     public async Task<KnowledgeQaRuntime> CreateAsync(
         IChatClient chatClient,
+        IChatClient? navigationChatClient,
         IChatClient? captionClient,
         AppSettings settings,
         CancellationToken cancellationToken = default)
@@ -60,6 +62,7 @@ public sealed class KnowledgeQaRuntimeFactory
 
         ApplyOptions(options);
         _engine.ChatClient = chatClient;
+        _engine.NavigationChatClient = navigationChatClient;
         _engine.CaptionClient = captionClient;
 
         var catalog = _engine.CatalogStore.Read();

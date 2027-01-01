@@ -1,5 +1,7 @@
+using System.ClientModel.Primitives;
 using System.IO;
 using System.Text.Json;
+using ChatCompletionOptions = OpenAI.Chat.ChatCompletionOptions;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -34,7 +36,15 @@ public sealed class KnowledgeQaAgentIntegrationTests
         private readonly string _root = TestPaths.CreateTempDirectory("agentqa");
         private readonly string _data;
 
-        public Harness(bool seedDocument = true, bool reasoningModel = false, int recentTurns = 0)
+        public Harness(
+            bool seedDocument = true,
+            bool reasoningModel = false,
+            int recentTurns = 0,
+            FakeChatClient? defaultClient = null,
+            FakeChatClient? retrievalClient = null,
+            bool enableThinking = false,
+            bool retrievalThinking = false,
+            bool deepSeekProvider = false)
         {
             _data = Path.Combine(_root, "data");
             Directory.CreateDirectory(_data);
@@ -47,8 +57,11 @@ public sealed class KnowledgeQaAgentIntegrationTests
                 SeedAsync(reasoningModel).GetAwaiter().GetResult();
             }
 
-            ChatClient = CreateNavigationAndAnswerClient();
-            ChatClientFactory = new FakeChatClientFactory(ChatClient);
+            ChatClient = defaultClient ?? CreateNavigationAndAnswerClient();
+            var byModel = retrievalClient is null
+                ? null
+                : new Dictionary<string, IChatClient>(StringComparer.OrdinalIgnoreCase) { ["deepseek-fast"] = retrievalClient };
+            ChatClientFactory = new FakeChatClientFactory(ChatClient, byModel);
             RuntimeFactory = new KnowledgeQaRuntimeFactory(Engine, NullLoggerFactory.Instance);
             ToolRegistry = new FakeToolRegistry(CreateTool());
             Confirmation = new FakeConfirmation();
@@ -60,7 +73,13 @@ public sealed class KnowledgeQaAgentIntegrationTests
                 NullLoggerFactory.Instance,
                 NullLogger<AgentFactory>.Instance);
             AgentService = new AgentService(AgentFactory, NullLogger<AgentService>.Instance);
-            Settings = CreateSettings(reasoningModel, recentTurns);
+            Settings = CreateSettings(
+                reasoningModel,
+                recentTurns,
+                retrievalClient is not null,
+                enableThinking,
+                retrievalThinking,
+                deepSeekProvider);
         }
 
         public KnowledgeQaEngine Engine { get; }
@@ -84,32 +103,49 @@ public sealed class KnowledgeQaAgentIntegrationTests
         private static AIFunction CreateTool() =>
             AIFunctionFactory.Create((Func<string, string>)(input => "tool:" + input), "dummy_tool");
 
-        private static AppSettings CreateSettings(bool reasoningModel, int recentTurns) => new()
+        private static AppSettings CreateSettings(
+            bool reasoningModel,
+            int recentTurns,
+            bool hasRetrievalModel = false,
+            bool enableThinking = false,
+            bool retrievalThinking = false,
+            bool deepSeekProvider = false)
         {
-            DefaultModel = new ModelReference { ProviderId = "p", ModelId = reasoningModel ? "o3-mini" : "m" },
-            Providers =
+            var provider = new ModelProviderConfig
             {
-                new ModelProviderConfig
+                Id = "p",
+                Name = "P",
+                Kind = ProviderKinds.OpenAiCompatible,
+                BaseUrl = deepSeekProvider ? "https://api.deepseek.com/v1" : "http://localhost/v1",
+                Models = { new ModelConfig { Id = reasoningModel ? "o3-mini" : "m" } },
+            };
+            if (hasRetrievalModel)
+            {
+                provider.Models.Add(new ModelConfig { Id = "deepseek-fast" });
+            }
+
+            return new AppSettings
+            {
+                DefaultModel = new ModelReference { ProviderId = "p", ModelId = reasoningModel ? "o3-mini" : "m" },
+                Providers = { provider },
+                SystemPrompt = "普通模式系统提示词",
+                Temperature = 0.5f,
+                MaxOutputTokens = 512,
+                EnableThinking = enableThinking,
+                KnowledgeQa = new KnowledgeQaOptions
                 {
-                    Id = "p",
-                    Name = "P",
-                    Kind = ProviderKinds.OpenAiCompatible,
-                    BaseUrl = "http://localhost/v1",
-                    Models = { new ModelConfig { Id = reasoningModel ? "o3-mini" : "m" } },
+                    Enabled = true,
+                    StorageType = "json",
+                    TopKChapters = 3,
+                    MaxNavigationDepth = 3,
+                    RecentTurns = recentTurns,
+                    RetrievalModel = hasRetrievalModel
+                        ? new ModelReference { ProviderId = "p", ModelId = "deepseek-fast" }
+                        : null,
+                    RetrievalModelEnableThinking = retrievalThinking,
                 },
-            },
-            SystemPrompt = "普通模式系统提示词",
-            Temperature = 0.5f,
-            MaxOutputTokens = 512,
-            KnowledgeQa = new KnowledgeQaOptions
-            {
-                Enabled = true,
-                StorageType = "json",
-                TopKChapters = 3,
-                MaxNavigationDepth = 3,
-                RecentTurns = recentTurns,
-            },
-        };
+            };
+        }
 
         private async Task SeedAsync(bool reasoningModel)
         {
@@ -167,14 +203,24 @@ public sealed class KnowledgeQaAgentIntegrationTests
         }
     }
 
-    private sealed class FakeChatClientFactory(IChatClient client) : IChatClientFactory
+    private sealed class FakeChatClientFactory : IChatClientFactory
     {
+        private readonly IChatClient _default;
+        private readonly IReadOnlyDictionary<string, IChatClient>? _byModel;
+
+        public FakeChatClientFactory(IChatClient client, IReadOnlyDictionary<string, IChatClient>? byModel = null)
+        {
+            _default = client;
+            _byModel = byModel;
+        }
+
         public ProviderKind Kind => ProviderKind.OpenAICompatible;
 
         public Task<IChatClient> CreateAsync(
             ModelProviderConfig provider,
             ModelConfig model,
-            CancellationToken cancellationToken = default) => Task.FromResult(client);
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(_byModel?.GetValueOrDefault(model.Id) ?? _default);
     }
 
     private sealed class FakeToolRegistry(AIFunction function) : IToolSetRegistry
@@ -259,6 +305,10 @@ public sealed class KnowledgeQaAgentIntegrationTests
         var events = await SendAsync(harness.AgentService, "零点校准");
 
         Assert.Contains(events, e => e.Kind == AgentStreamEventKind.Status && e.Text.Contains("正在检索知识库"));
+        Assert.Contains(events, e => e.Kind == AgentStreamEventKind.Status && e.Text.Contains("正在生成回答"));
+        var retrievalStatusIndex = events.FindIndex(e => e.Kind == AgentStreamEventKind.Status && e.Text.Contains("正在检索知识库"));
+        var generationStatusIndex = events.FindIndex(e => e.Kind == AgentStreamEventKind.Status && e.Text.Contains("正在生成回答"));
+        Assert.True(retrievalStatusIndex >= 0 && generationStatusIndex > retrievalStatusIndex);
         Assert.Contains(events, e => e.Kind == AgentStreamEventKind.AssistantText && e.Text.Contains("资料 [1]"));
         var sourceEvent = Assert.Single(events, e => e.Kind == AgentStreamEventKind.QaSources);
         var source = Assert.Single(sourceEvent.Sources!);
@@ -332,6 +382,7 @@ public sealed class KnowledgeQaAgentIntegrationTests
         Assert.Empty(harness.ChatClient.StreamingRequests);
         Assert.Empty(harness.ChatClient.StreamingOptions);
         Assert.Single(harness.ChatClient.ResponseRequests); // 仅一次导航判定空选择
+        Assert.DoesNotContain(events, e => e.Kind == AgentStreamEventKind.Status && e.Text.Contains("正在生成回答"));
 
         var sessionAfter = await harness.AgentService.ExportSessionAsync();
         Assert.Equal(sessionBefore, sessionAfter);
@@ -545,5 +596,57 @@ public sealed class KnowledgeQaAgentIntegrationTests
             Environment.SetEnvironmentVariable(DataEnv, null);
             TestPaths.TryDelete(root);
         }
+    }
+
+    [Fact]
+    public async Task QaRetrievalModel_AndThinkingToggles_UseSeparateClientsAndThinkingFlags()
+    {
+        var defaultClient = new FakeChatClient
+        {
+            ResponseHandler = (_, _, _) => throw new InvalidOperationException("默认模型不应被用于知识库导航"),
+            StreamingHandler = (_, _, _) => Task.FromResult("根据资料 [1]，先检查电源再执行零点校准。"),
+        };
+        var retrievalClient = new FakeChatClient
+        {
+            ResponseHandler = (messages, _, _) =>
+            {
+                var prompt = messages.LastOrDefault()?.Text ?? string.Empty;
+                return Task.FromResult(prompt.Contains("\"nodeId\":\"n0002\"", StringComparison.Ordinal)
+                    ? """{"drillDown":[],"answerNodes":["n0002"],"reason":"命中零点校准"}"""
+                    : """{"drillDown":["n0001"],"answerNodes":[],"reason":"查看目录"}""");
+            },
+            StreamingHandler = (_, _, _) => Task.FromResult("读取模型不应被用于生成"),
+        };
+        using var harness = new Harness(
+            defaultClient: defaultClient,
+            retrievalClient: retrievalClient,
+            enableThinking: true,
+            retrievalThinking: false,
+            deepSeekProvider: true);
+
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        Assert.True(harness.AgentService.IsAgentReady);
+
+        var events = await SendAsync(harness.AgentService, "零点校准");
+
+        Assert.Contains(events, e => e.Kind == AgentStreamEventKind.QaSources);
+        Assert.NotEmpty(retrievalClient.ResponseRequests);
+        Assert.Empty(defaultClient.ResponseRequests);
+        Assert.Single(defaultClient.StreamingRequests);
+        Assert.Empty(retrievalClient.StreamingRequests);
+
+        // 默认模型思考开启
+        var generationOptions = defaultClient.StreamingOptions.Last();
+        Assert.NotNull(generationOptions?.RawRepresentationFactory);
+        var generationRaw = Assert.IsType<ChatCompletionOptions>(
+            generationOptions!.RawRepresentationFactory!(defaultClient));
+        Assert.Contains("\"thinking\":{\"type\":\"enabled\"}", ModelReaderWriter.Write(generationRaw).ToString());
+
+        // 知识库读取模型思考关闭
+        var navigationOptions = retrievalClient.RequestOptions.Last();
+        Assert.NotNull(navigationOptions?.RawRepresentationFactory);
+        var navigationRaw = Assert.IsType<ChatCompletionOptions>(
+            navigationOptions!.RawRepresentationFactory!(retrievalClient));
+        Assert.Contains("\"thinking\":{\"type\":\"disabled\"}", ModelReaderWriter.Write(navigationRaw).ToString());
     }
 }

@@ -63,6 +63,9 @@ public partial class SettingsViewModel : ObservableObject
     private int maxOutputTokens;
 
     [ObservableProperty]
+    private bool enableThinking;
+
+    [ObservableProperty]
     private string statusMessage = string.Empty;
 
     [ObservableProperty]
@@ -85,6 +88,21 @@ public partial class SettingsViewModel : ObservableObject
     private string knowledgeQaStatusSummary = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsRetrievalModelSelectionEnabled))]
+    private bool useDefaultRetrievalModel = true;
+
+    [ObservableProperty]
+    private ProviderItemViewModel? selectedRetrievalProvider;
+
+    [ObservableProperty]
+    private ModelItemViewModel? selectedRetrievalModel;
+
+    [ObservableProperty]
+    private bool retrievalModelEnableThinking;
+
+    public bool IsRetrievalModelSelectionEnabled => !UseDefaultRetrievalModel;
+
+    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ReindexKnowledgeQaCommand))]
     private bool isReindexing;
 
@@ -100,6 +118,7 @@ public partial class SettingsViewModel : ObservableObject
         SystemPrompt = settings.SystemPrompt;
         Temperature = settings.Temperature;
         MaxOutputTokens = settings.MaxOutputTokens;
+        EnableThinking = settings.EnableThinking;
         StatusMessage = string.Empty;
         _knowledgeQa = settings.KnowledgeQa.Clone();
         KnowledgeQaEnabled = _knowledgeQa.Enabled;
@@ -128,6 +147,27 @@ public partial class SettingsViewModel : ObservableObject
                     m => string.Equals(m.ModelName, defaultReference.ModelId, StringComparison.OrdinalIgnoreCase))
                   ?? SelectedDefaultProvider.Models.FirstOrDefault();
 
+        RetrievalModelEnableThinking = _knowledgeQa.RetrievalModelEnableThinking;
+        var retrievalReference = _knowledgeQa.RetrievalModel;
+        var retrievalProvider = retrievalReference is null || retrievalReference.IsEmpty
+            ? null
+            : Providers.FirstOrDefault(
+                p => string.Equals(p.Id, retrievalReference.ProviderId, StringComparison.OrdinalIgnoreCase));
+        var retrievalModel = retrievalProvider?.Models.FirstOrDefault(
+            m => string.Equals(m.ModelName, retrievalReference!.ModelId, StringComparison.OrdinalIgnoreCase));
+        if (retrievalProvider is not null && retrievalModel is not null)
+        {
+            UseDefaultRetrievalModel = false;
+            SelectedRetrievalProvider = retrievalProvider;
+            SelectedRetrievalModel = retrievalModel;
+        }
+        else
+        {
+            UseDefaultRetrievalModel = true;
+            SelectedRetrievalProvider = null;
+            SelectedRetrievalModel = null;
+        }
+
         ToolSets.Clear();
         foreach (var descriptor in _toolSetRegistry.ToolSets)
         {
@@ -146,6 +186,37 @@ public partial class SettingsViewModel : ObservableObject
         if (SelectedDefaultModel is null || !value.Models.Contains(SelectedDefaultModel))
         {
             SelectedDefaultModel = value.Models.FirstOrDefault();
+        }
+    }
+
+    partial void OnUseDefaultRetrievalModelChanged(bool value)
+    {
+        if (value)
+        {
+            return;
+        }
+
+        if (SelectedRetrievalProvider is null)
+        {
+            SelectedRetrievalProvider = Providers.FirstOrDefault();
+        }
+        else if (SelectedRetrievalModel is null || !SelectedRetrievalProvider.Models.Contains(SelectedRetrievalModel))
+        {
+            SelectedRetrievalModel = SelectedRetrievalProvider.Models.FirstOrDefault();
+        }
+    }
+
+    partial void OnSelectedRetrievalProviderChanged(ProviderItemViewModel? value)
+    {
+        if (value is null)
+        {
+            SelectedRetrievalModel = null;
+            return;
+        }
+
+        if (SelectedRetrievalModel is null || !value.Models.Contains(SelectedRetrievalModel))
+        {
+            SelectedRetrievalModel = value.Models.FirstOrDefault();
         }
     }
 
@@ -173,6 +244,11 @@ public partial class SettingsViewModel : ObservableObject
         if (ReferenceEquals(SelectedDefaultProvider, provider))
         {
             SelectedDefaultProvider = null;
+        }
+
+        if (ReferenceEquals(SelectedRetrievalProvider, provider))
+        {
+            SelectedRetrievalProvider = null;
         }
 
         Providers.Remove(provider);
@@ -319,9 +395,28 @@ public partial class SettingsViewModel : ObservableObject
             _credentialStore.ClearApiKey(removedId);
         }
 
+        if (!UseDefaultRetrievalModel)
+        {
+            if (SelectedRetrievalProvider is null || SelectedRetrievalModel is null ||
+                string.IsNullOrWhiteSpace(SelectedRetrievalModel.ModelName) ||
+                !SelectedRetrievalProvider.Models.Contains(SelectedRetrievalModel))
+            {
+                StatusMessage = "请选择知识库读取模型，或勾选“使用全局默认模型”。";
+                return;
+            }
+        }
+
         var knowledgeQa = _knowledgeQa.Clone();
         knowledgeQa.Enabled = KnowledgeQaEnabled;
         knowledgeQa.StorageType = KnowledgeQaStorageType;
+        knowledgeQa.RetrievalModel = UseDefaultRetrievalModel
+            ? null
+            : new ModelReference
+            {
+                ProviderId = SelectedRetrievalProvider!.Id,
+                ModelId = SelectedRetrievalModel!.ModelName.Trim(),
+            };
+        knowledgeQa.RetrievalModelEnableThinking = RetrievalModelEnableThinking;
         knowledgeQa.Normalize();
         var knowledgeQaError = knowledgeQa.Validate();
         if (knowledgeQaError is not null)
@@ -341,6 +436,7 @@ public partial class SettingsViewModel : ObservableObject
             SystemPrompt = SystemPrompt,
             Temperature = (float)Temperature,
             MaxOutputTokens = MaxOutputTokens,
+            EnableThinking = EnableThinking,
             ToolSets = ToolSets
                 .Select(item => new ToolSetConfig
                 {
@@ -429,6 +525,17 @@ public partial class SettingsViewModel : ObservableObject
         var knowledgeQa = _knowledgeQa.Clone();
         knowledgeQa.Enabled = _knowledgeQa.Enabled;
         knowledgeQa.StorageType = KnowledgeQaStorageType;
+        knowledgeQa.RetrievalModel = UseDefaultRetrievalModel
+            ? null
+            : SelectedRetrievalProvider is not null && SelectedRetrievalModel is not null &&
+              !string.IsNullOrWhiteSpace(SelectedRetrievalModel.ModelName)
+                ? new ModelReference
+                {
+                    ProviderId = SelectedRetrievalProvider.Id,
+                    ModelId = SelectedRetrievalModel.ModelName.Trim(),
+                }
+                : _knowledgeQa.RetrievalModel?.Clone();
+        knowledgeQa.RetrievalModelEnableThinking = RetrievalModelEnableThinking;
         knowledgeQa.Normalize();
         var validationError = knowledgeQa.Validate();
         if (validationError is not null)

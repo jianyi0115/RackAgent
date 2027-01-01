@@ -305,6 +305,7 @@ public sealed class AgentService : IAgentService
             return;
         }
 
+        progress.Report(new AgentStreamEvent(AgentStreamEventKind.Status, "正在生成回答…"));
         qa.SetEvidence(retrieval.Sources);
         var streamCompleted = false;
         try

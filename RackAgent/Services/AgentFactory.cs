@@ -58,7 +58,8 @@ public sealed class AgentFactory : IAgentFactory
         var factory = _chatClientFactories.FirstOrDefault(f => f.Kind == provider.KindValue)
             ?? throw new InvalidOperationException($"不支持的提供商类型：{provider.Kind}。");
 
-        var chatClient = await factory.CreateAsync(provider, model, cancellationToken);
+        var rawChatClient = await factory.CreateAsync(provider, model, cancellationToken);
+        var chatClient = new ThinkingChatClient(rawChatClient, provider, model, settings.EnableThinking);
 
         if (settings.KnowledgeQa.Enabled)
         {
@@ -71,7 +72,19 @@ public sealed class AgentFactory : IAgentFactory
             }
 
             var captionClient = await TryCreateCaptionClientAsync(settings, cancellationToken);
-            var qaRuntime = await _qaRuntimeFactory.CreateAsync(chatClient, captionClient, settings, cancellationToken);
+            var navigationChatClient = await CreateRetrievalChatClientAsync(
+                settings,
+                rawChatClient,
+                provider,
+                model,
+                factory,
+                cancellationToken);
+            var qaRuntime = await _qaRuntimeFactory.CreateAsync(
+                chatClient,
+                navigationChatClient,
+                captionClient,
+                settings,
+                cancellationToken);
 
             // 1.29.0：TextSearchProvider 注入本轮缓存；过滤式 ChatHistoryProvider 阻止证据进入 SessionJson
             var providerOptions = new TextSearchProvider(
@@ -163,7 +176,9 @@ public sealed class AgentFactory : IAgentFactory
 
         try
         {
-            return await factory.CreateAsync(provider, model, cancellationToken);
+            var rawClient = await factory.CreateAsync(provider, model, cancellationToken);
+            // 图片描述不需要思考，默认关闭
+            return new ThinkingChatClient(rawClient, provider, model, thinkingEnabled: false);
         }
         catch (OperationCanceledException)
         {
@@ -174,6 +189,74 @@ public sealed class AgentFactory : IAgentFactory
             // caption 失败不能阻断 Agent 构建/入库
             _logger.LogWarning(ex, "创建 CaptionModel 客户端失败，已跳过图片 caption");
             return null;
+        }
+    }
+
+    /// <summary>
+    /// 创建知识库读取/导航客户端：优先使用配置的 RetrievalModel，未配置或解析失败时回退到默认模型；
+    /// 思考开关独立使用 KnowledgeQa.RetrievalModelEnableThinking（默认关闭）。
+    /// </summary>
+    private async Task<IChatClient> CreateRetrievalChatClientAsync(
+        AppSettings settings,
+        IChatClient rawDefaultChatClient,
+        ModelProviderConfig defaultProvider,
+        ModelConfig defaultModel,
+        IChatClientFactory defaultFactory,
+        CancellationToken cancellationToken)
+    {
+        var reference = settings.KnowledgeQa.RetrievalModel;
+        var thinkingEnabled = settings.KnowledgeQa.RetrievalModelEnableThinking;
+        if (reference is null || reference.IsEmpty)
+        {
+            return new ThinkingChatClient(rawDefaultChatClient, defaultProvider, defaultModel, thinkingEnabled);
+        }
+
+        var provider = settings.Providers.FirstOrDefault(
+            p => string.Equals(p.Id, reference.ProviderId, StringComparison.OrdinalIgnoreCase));
+        if (provider is null)
+        {
+            _logger.LogWarning(
+                "知识库读取模型对应的提供商不存在，回退到默认模型：{ProviderId}",
+                reference.ProviderId);
+            return new ThinkingChatClient(rawDefaultChatClient, defaultProvider, defaultModel, thinkingEnabled);
+        }
+
+        var model = provider.Models.FirstOrDefault(
+            m => string.Equals(m.Id, reference.ModelId, StringComparison.OrdinalIgnoreCase));
+        if (model is null)
+        {
+            _logger.LogWarning(
+                "知识库读取模型对应的模型不存在，回退到默认模型：{ModelId}",
+                reference.ModelId);
+            return new ThinkingChatClient(rawDefaultChatClient, defaultProvider, defaultModel, thinkingEnabled);
+        }
+
+        var factory = _chatClientFactories.FirstOrDefault(f => f.Kind == provider.KindValue);
+        if (factory is null)
+        {
+            _logger.LogWarning(
+                "知识库读取模型的提供商类型不受支持，回退到默认模型：{Kind}",
+                provider.Kind);
+            return new ThinkingChatClient(rawDefaultChatClient, defaultProvider, defaultModel, thinkingEnabled);
+        }
+
+        try
+        {
+            var rawRetrievalClient = factory.CreateAsync(provider, model, cancellationToken);
+            return new ThinkingChatClient(
+                await rawRetrievalClient,
+                provider,
+                model,
+                thinkingEnabled);
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "创建知识库读取模型客户端失败，回退到默认模型");
+            return new ThinkingChatClient(rawDefaultChatClient, defaultProvider, defaultModel, thinkingEnabled);
         }
     }
 }
