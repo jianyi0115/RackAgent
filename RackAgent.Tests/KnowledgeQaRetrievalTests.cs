@@ -2,6 +2,7 @@ using System.IO;
 using RackAgent.KnowledgeQa;
 using RackAgent.KnowledgeQa.Ingestion;
 using RackAgent.KnowledgeQa.Retrieval;
+using RackAgent.KnowledgeQa.Storage;
 using Xunit;
 
 namespace RackAgent.Tests;
@@ -264,6 +265,46 @@ public sealed class KnowledgeQaRetrievalTests : IDisposable
         engine.Options = new KnowledgeQaEngineOptions { ModuleFilter = " 校准模块 " };
         var result2 = await retriever.RetrieveAsync("零点校准");
         Assert.Single(result2.Sources);
+    }
+
+    [Fact]
+    public async Task Retrieve_DisabledDocument_IsExcludedUntilEnabled()
+    {
+        var engine = await CreateEngineWithDoc(new KnowledgeQaEngineOptions { TopKChapters = 3 });
+        var library = new KnowledgeQaLibrary(engine);
+        var info = Assert.Single(library.List());
+        Assert.True(info.IsEnabled);
+
+        await library.SetEnabledAsync(info.DocId, false);
+        Assert.False(library.List().Single().IsEnabled);
+        Assert.False(new KnowledgeQaCatalogStore().Read().Documents.Single().IsEnabled);
+        var metadataPath = Path.Combine(KnowledgeQaPaths.JsonDocumentDirectory(info.DocId), "doc.json");
+        var metadata = KnowledgeQaJson.Read<DocumentMetadata>(metadataPath);
+        Assert.NotNull(metadata);
+        Assert.False(metadata!.IsEnabled);
+
+        var navigator = new FakeChatClient
+        {
+            ResponseHandler = (messages, _, _) =>
+            {
+                var prompt = messages.LastOrDefault()?.Text ?? string.Empty;
+                return Task.FromResult(prompt.Contains("\"nodeId\":\"n0002\"", StringComparison.Ordinal)
+                    ? """{"drillDown":[],"answerNodes":["n0002"],"reason":"命中"}"""
+                    : """{"drillDown":["n0001"],"answerNodes":[]}""");
+            },
+        };
+        engine.ChatClient = navigator;
+        var retriever = new KnowledgeQaRetriever(engine);
+
+        var disabled = await retriever.RetrieveAsync("零点校准");
+        Assert.Empty(disabled.Sources);
+        Assert.Empty(navigator.ResponseRequests);
+
+        await library.SetEnabledAsync(info.DocId, true);
+        Assert.True(library.List().Single().IsEnabled);
+        var enabled = await retriever.RetrieveAsync("零点校准");
+        Assert.Single(enabled.Sources);
+        Assert.NotEmpty(navigator.ResponseRequests);
     }
 
     [Fact]

@@ -116,7 +116,7 @@
                 <ColumnDefinition Width="110" />
                 <ColumnDefinition Width="80" />
                 <ColumnDefinition Width="240" />
-                <ColumnDefinition Width="70" />
+                <ColumnDefinition Width="140" />
             </Grid.ColumnDefinitions>
             <TextBlock Grid.Column="0" Text="标题" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
             <TextBlock Grid.Column="1" Text="版本" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
@@ -139,7 +139,7 @@
                                     <ColumnDefinition Width="110" />
                                     <ColumnDefinition Width="80" />
                                     <ColumnDefinition Width="240" />
-                                    <ColumnDefinition Width="70" />
+                                    <ColumnDefinition Width="140" />
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="13" Foreground="#0F172A"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -151,10 +151,17 @@
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                 <TextBlock Grid.Column="4" Text="{Binding StatusText}" FontSize="12" Foreground="#475569"
                                            VerticalAlignment="Center" TextWrapping="Wrap" />
-                                <Button Grid.Column="5" Content="删除" FontSize="11" Padding="8,3"
-                                        Style="{StaticResource LibraryButtonStyle}"
-                                        Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
-                                        CommandParameter="{Binding}" />
+                                <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button Content="{Binding ToggleEnabledText}" FontSize="11" Padding="8,3"
+                                            Style="{StaticResource LibraryButtonStyle}"
+                                            Visibility="{Binding CanToggleEnabled, Converter={StaticResource BoolToVisibility}}"
+                                            Command="{Binding DataContext.ToggleEnabledCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}" />
+                                    <Button Content="删除" FontSize="11" Padding="8,3" Margin="6,0,0,0"
+                                            Style="{StaticResource LibraryButtonStyle}"
+                                            Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                            CommandParameter="{Binding}" />
+                                </StackPanel>
                             </Grid>
                         </Border>
                     </DataTemplate>

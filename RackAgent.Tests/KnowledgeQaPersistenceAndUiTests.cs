@@ -295,6 +295,17 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
             return Task.CompletedTask;
         }
 
+        public Task SetEnabledAsync(string docId, bool enabled, CancellationToken ct = default)
+        {
+            var doc = Documents.FirstOrDefault(item => item.DocId == docId);
+            if (doc is not null)
+            {
+                doc.IsEnabled = enabled;
+            }
+
+            return Task.CompletedTask;
+        }
+
         public Task ReindexAsync(CancellationToken ct = default) => ReindexAsync(null, ct);
 
         public Task ReindexAsync(IProgress<KnowledgeQaIngestProgress>? progress, CancellationToken ct = default)
@@ -338,7 +349,7 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
         }
     }
 
-    private static KnowledgeQaDocumentInfo MakeDoc(string id, string title, string status, bool active) => new()
+    private static KnowledgeQaDocumentInfo MakeDoc(string id, string title, string status, bool active, bool enabled = true) => new()
     {
         DocId = id,
         DocKey = id,
@@ -347,6 +358,7 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
         ModuleName = "模块",
         Status = status,
         IsActive = active,
+        IsEnabled = enabled,
         Error = status == "failed" ? "扫描页" : null,
     };
 
@@ -422,6 +434,43 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
             Assert.Equal(1, library.DeleteCalls);
             Assert.DoesNotContain(vm.Documents, d => d.DocId == "active");
             Assert.Contains("已删除", vm.StatusMessage);
+        });
+    }
+
+    [Fact]
+    public void KnowledgeLibraryViewModel_ToggleEnabled_UpdatesStatusAndCounts()
+    {
+        RunWithInlineSyncContext(async () =>
+        {
+            var library = new FakeKnowledgeQaLibrary();
+            library.Documents.Add(MakeDoc("active", "活动文档", "ready", true));
+            var ingestor = new FakeKnowledgeQaIngestor();
+            var dialog = new FakeDialogService();
+            var engine = new KnowledgeQaEngine(new KnowledgeQaEngineOptions { StorageType = "json" });
+            var vm = new KnowledgeLibraryViewModel(library, ingestor, dialog, engine, NullLogger<KnowledgeLibraryViewModel>.Instance);
+            vm.Load();
+
+            var item = Assert.Single(vm.Documents);
+            Assert.Equal("禁用", item.ToggleEnabledText);
+            Assert.Contains("活动/就绪", item.StatusText);
+            Assert.Contains("1 活动", vm.StatusSummary);
+
+            await vm.ToggleEnabledCommand.ExecuteAsync(item);
+            Assert.Contains("已禁用", vm.StatusMessage);
+            item = Assert.Single(vm.Documents);
+            Assert.False(item.Info.IsEnabled);
+            Assert.Equal("启用", item.ToggleEnabledText);
+            Assert.Contains("已禁用", item.StatusText);
+            Assert.Contains("已禁用 1", vm.StatusSummary);
+            Assert.Contains("0 活动", vm.StatusSummary);
+
+            await vm.ToggleEnabledCommand.ExecuteAsync(item);
+            Assert.Contains("已启用", vm.StatusMessage);
+            item = Assert.Single(vm.Documents);
+            Assert.True(item.Info.IsEnabled);
+            Assert.Equal("禁用", item.ToggleEnabledText);
+            Assert.Contains("活动/就绪", item.StatusText);
+            Assert.Contains("1 活动", vm.StatusSummary);
         });
     }
 

@@ -413,8 +413,11 @@ public partial class SettingsViewModel : ObservableObject
             {
                 var docs = _knowledgeQaLibrary.List();
                 var active = docs.Count(doc =>
-                    doc.IsActive && string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase));
-                documentText = $"{active} 活动 · {docs.Count} 全部";
+                    doc.IsActive && doc.IsEnabled && string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase));
+                var disabled = docs.Count(doc => !doc.IsEnabled);
+                documentText = disabled > 0
+                    ? $"{active} 活动 · {docs.Count} 全部 · 已禁用 {disabled}"
+                    : $"{active} 活动 · {docs.Count} 全部";
             }
         }
         catch (Exception ex)

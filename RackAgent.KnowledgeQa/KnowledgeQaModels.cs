@@ -36,6 +36,7 @@ public sealed record KnowledgeQaDocumentInfo
     public string Version { get; set; } = string.Empty;
     public string? Summary { get; set; }
     public bool IsActive { get; set; } = true;
+    public bool IsEnabled { get; set; } = true;
     public string Status { get; set; } = "indexing";
     public string? Error { get; set; }
     public string SourceFile { get; set; } = string.Empty;
@@ -128,6 +129,7 @@ public sealed class DocumentMetadata
     public string SourceFile { get; set; } = string.Empty;
     public string SourceSha256 { get; set; } = string.Empty;
     public string LocatorKind { get; set; } = "page";
+    public bool IsEnabled { get; set; } = true;
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset IndexedAt { get; set; }
 
@@ -143,6 +145,7 @@ public sealed class DocumentMetadata
         SourceFile = info.SourceFile,
         SourceSha256 = info.SourceSha256,
         LocatorKind = info.LocatorKind,
+        IsEnabled = info.IsEnabled,
         CreatedAt = info.CreatedAt,
         IndexedAt = indexedAt,
     };

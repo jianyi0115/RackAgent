@@ -31,6 +31,12 @@ public sealed class KnowledgeDocumentItemViewModel
 
     public bool IsIndexing => string.Equals(Info.Status, KnowledgeQaConstants.StatusIndexing, StringComparison.OrdinalIgnoreCase);
 
+    public bool IsEnabled => Info.IsEnabled;
+
+    public bool CanToggleEnabled => string.Equals(Info.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase);
+
+    public string ToggleEnabledText => Info.IsEnabled ? "禁用" : "启用";
+
     public string StatusText
     {
         get
@@ -43,6 +49,11 @@ public sealed class KnowledgeDocumentItemViewModel
             if (IsIndexing)
             {
                 return "… 导入中";
+            }
+
+            if (!Info.IsEnabled)
+            {
+                return Info.IsActive ? "⏸ 已禁用" : "⏸ 已禁用（归档）";
             }
 
             return Info.IsActive ? "● 活动/就绪" : "○ 已归档";
@@ -169,9 +180,11 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
 
         ApplyFilter();
         var active = _allDocuments.Count(doc =>
-            doc.IsActive && string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase));
+            doc.IsActive && doc.IsEnabled && string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase));
+        var disabled = _allDocuments.Count(doc => !doc.IsEnabled);
+        var disabledText = disabled > 0 ? $" · 已禁用 {disabled}" : string.Empty;
         StatusSummary =
-            $"存储：{_engine.Options.StorageType}（只读）　文档：{active} 活动 · {_allDocuments.Count} 全部　索引：就绪";
+            $"存储：{_engine.Options.StorageType}（只读）　文档：{active} 活动 · {_allDocuments.Count} 全部{disabledText}　索引：就绪";
     }
 
     private void ApplyFilter()
@@ -300,6 +313,33 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
         finally
         {
             IsReindexing = false;
+            RefreshDocuments();
+        }
+    }
+
+    [RelayCommand]
+    private async Task ToggleEnabledAsync(KnowledgeDocumentItemViewModel? item)
+    {
+        if (item is null || IsImporting)
+        {
+            return;
+        }
+
+        var enabled = !item.Info.IsEnabled;
+        try
+        {
+            await _library.SetEnabledAsync(item.DocId, enabled, CancellationToken.None);
+            StatusMessage = enabled
+                ? $"已启用《{item.Title}》，重新参与检索。"
+                : $"已禁用《{item.Title}》，不再参与检索。";
+        }
+        catch (Exception ex)
+        {
+            _logger?.LogWarning(ex, "切换文档启用状态失败");
+            StatusMessage = $"操作失败：{ex.Message}";
+        }
+        finally
+        {
             RefreshDocuments();
         }
     }

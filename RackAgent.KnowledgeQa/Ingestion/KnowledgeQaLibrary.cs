@@ -52,6 +52,48 @@ public sealed class KnowledgeQaLibrary : IKnowledgeQaLibrary
         }
     }
 
+    public async Task SetEnabledAsync(string docId, bool enabled, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(docId))
+        {
+            return;
+        }
+
+        await _engine.WriteLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var catalog = _engine.CatalogStore.Read();
+            var info = catalog.Documents.FirstOrDefault(doc => string.Equals(doc.DocId, docId, StringComparison.Ordinal));
+            if (info is null || info.IsEnabled == enabled)
+            {
+                return;
+            }
+
+            info.IsEnabled = enabled;
+            await _engine.CatalogStore.WriteAsync(catalog, ct).ConfigureAwait(false);
+
+            // 同步写入 JSON 基础层的 doc.json，catalog 损坏重建时仍保留禁用状态
+            try
+            {
+                var metadataPath = Path.Combine(KnowledgeQaPaths.JsonDocumentDirectory(docId), "doc.json");
+                var metadata = KnowledgeQaJson.Read<DocumentMetadata>(metadataPath);
+                if (metadata is not null)
+                {
+                    metadata.IsEnabled = enabled;
+                    await KnowledgeQaJson.WriteAsync(metadataPath, metadata, ct).ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger?.LogWarning(ex, "同步启用状态到 doc.json 失败：{DocId}", docId);
+            }
+        }
+        finally
+        {
+            _engine.WriteLock.Release();
+        }
+    }
+
     public Task ReindexAsync(CancellationToken ct = default) =>
         ReindexAsync(progress: null, ct);
 

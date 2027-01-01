@@ -127,6 +127,7 @@ public sealed class JsonKnowledgeQaRepository : IKnowledgeQaRepository
                 IndexedAt = doc.IndexedAt,
                 Status = KnowledgeQaConstants.StatusReady,
                 IsActive = true,
+                IsEnabled = doc.IsEnabled,
             });
         }
 

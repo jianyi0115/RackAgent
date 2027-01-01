@@ -184,12 +184,21 @@ public sealed class SqliteBm25StorageLayer : IStorageLayer
     }
 
     /// <summary>文档级 BM25 初筛。用户原文不会进入 MATCH：只使用 tokenizer 产出并逐词加引号。</summary>
-    public IReadOnlyList<string> SearchDocumentIds(string query, int limit, string? moduleFilter = null)
+    public IReadOnlyList<string> SearchDocumentIds(
+        string query,
+        int limit,
+        string? moduleFilter = null,
+        IReadOnlyCollection<string>? allowedDocIds = null)
     {
         var tokens = _tokenizer.TokenizeQuery(query)
             .Distinct(StringComparer.Ordinal)
             .ToList();
         if (tokens.Count == 0 || limit <= 0)
+        {
+            return Array.Empty<string>();
+        }
+
+        if (allowedDocIds is not null && allowedDocIds.Count == 0)
         {
             return Array.Empty<string>();
         }
@@ -213,16 +222,30 @@ public sealed class SqliteBm25StorageLayer : IStorageLayer
             }
 
             using var command = connection.CreateCommand();
-            command.CommandText = """
+            var sql = new System.Text.StringBuilder("""
                 SELECT d.doc_id
                 FROM docs_fts
                 JOIN docs d ON d.doc_id = docs_fts.doc_id
                 WHERE docs_fts MATCH $q
                   AND d.is_active = 1
                   AND ($module IS NULL OR lower(trim(d.module_name)) = $module)
-                ORDER BY bm25(docs_fts)
-                LIMIT $limit;
-                """;
+                """);
+            if (allowedDocIds is not null)
+            {
+                var placeholders = new List<string>();
+                var index = 0;
+                foreach (var docId in allowedDocIds)
+                {
+                    var parameterName = "$allowed" + index++;
+                    placeholders.Add(parameterName);
+                    command.Parameters.AddWithValue(parameterName, docId);
+                }
+
+                sql.Append(" AND d.doc_id IN (").Append(string.Join(", ", placeholders)).Append(')');
+            }
+
+            sql.Append("\nORDER BY bm25(docs_fts)\nLIMIT $limit;");
+            command.CommandText = sql.ToString();
             command.Parameters.AddWithValue("$q", matchExpression);
             command.Parameters.AddWithValue("$limit", limit);
             command.Parameters.AddWithValue("$module", (object?)normalizedModule ?? DBNull.Value);

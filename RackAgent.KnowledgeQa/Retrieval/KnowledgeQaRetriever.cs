@@ -28,7 +28,9 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
 
         var catalog = _engine.CatalogStore.Read();
         var allowed = catalog.Documents
-            .Where(doc => string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase) && doc.IsActive)
+            .Where(doc => string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase) &&
+                          doc.IsActive &&
+                          doc.IsEnabled)
             .Where(doc => moduleFilter is null ||
                           string.Equals((doc.ModuleName ?? string.Empty).Trim(), moduleFilter, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -44,7 +46,11 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
             IReadOnlyList<string> ids;
             try
             {
-                ids = bm25.SearchDocumentIds(query, options.MaxCandidateDocs, moduleFilter);
+                ids = bm25.SearchDocumentIds(
+                    query,
+                    options.MaxCandidateDocs,
+                    moduleFilter,
+                    allowed.Select(doc => doc.DocId).ToList());
             }
             catch (Exception ex)
             {

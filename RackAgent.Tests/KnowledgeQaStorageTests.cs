@@ -289,6 +289,11 @@ public sealed class KnowledgeQaStorageTests : IDisposable
         var filtered = bm25.SearchDocumentIds("离心机 E102", 10, "测量模块");
         Assert.Equal(new[] { "active" }, filtered);
 
+        // 禁用文档（通过 allowedDocIds 白名单排除）不占用 BM25 候选名额
+        Assert.Equal(new[] { "active" }, bm25.SearchDocumentIds("离心机 E102", 10, null, new[] { "active" }));
+        Assert.DoesNotContain("active", bm25.SearchDocumentIds("离心机 E102", 10, null, new[] { "other" }));
+        Assert.Empty(bm25.SearchDocumentIds("离心机 E102", 10, null, Array.Empty<string>()));
+
         // 恶意查询字符串不会进入 MATCH 原文，也不抛异常
         Assert.NotNull(bm25.SearchDocumentIds("\" OR *", 10));
         Assert.NotNull(bm25.SearchDocumentIds("()) AND \"x", 10));
