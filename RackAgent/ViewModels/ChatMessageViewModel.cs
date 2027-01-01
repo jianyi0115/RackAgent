@@ -25,6 +25,13 @@ public partial class ChatMessageViewModel : ObservableObject
     [ObservableProperty]
     private bool isStreaming;
 
+    /// <summary>
+    /// 助手气泡内的临时状态提示（例如“正在回复…”“正在检索知识库…”）。
+    /// 只在等待首段正文时展示；正文开始输出后清空。
+    /// </summary>
+    [ObservableProperty]
+    private string statusText = string.Empty;
+
     public ObservableCollection<KnowledgeQaSource> Sources { get; } = new();
 
     public ChatMessageViewModel(ChatMessageKind kind, string text, DateTimeOffset? timestamp = null)

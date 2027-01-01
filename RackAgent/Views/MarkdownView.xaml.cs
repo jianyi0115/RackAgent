@@ -1,6 +1,8 @@
 using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 using RackAgent.Models;
 using RackAgent.Rendering;
@@ -34,6 +36,9 @@ public partial class MarkdownView : UserControl
         _timer.Tick += OnTimerTick;
 
         InitializeComponent();
+
+        // FlowDocumentScrollViewer 会吞掉滚轮事件，导致鼠标停在回答区域时外层消息列表无法滚动。
+        PreviewMouseWheel += OnPreviewMouseWheel;
 
         Loaded += (_, _) => RenderNow();
         Unloaded += (_, _) => _timer.Stop();
@@ -72,5 +77,43 @@ public partial class MarkdownView : UserControl
     {
         var resolver = new KnowledgeQaImageResolver(Sources);
         Viewer.Document = MarkdownFlowDocumentRenderer.Render(Markdown ?? string.Empty, resolver.Resolve);
+    }
+
+    private void OnPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (e.Handled)
+        {
+            return;
+        }
+
+        var scrollViewer = FindAncestorScrollViewer(this);
+        if (scrollViewer is null)
+        {
+            return;
+        }
+
+        e.Handled = true;
+        var forwarded = new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta)
+        {
+            RoutedEvent = UIElement.MouseWheelEvent,
+            Source = scrollViewer,
+        };
+        scrollViewer.RaiseEvent(forwarded);
+    }
+
+    private static ScrollViewer? FindAncestorScrollViewer(DependencyObject start)
+    {
+        var current = VisualTreeHelper.GetParent(start);
+        while (current is not null)
+        {
+            if (current is ScrollViewer scrollViewer)
+            {
+                return scrollViewer;
+            }
+
+            current = VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
     }
 }

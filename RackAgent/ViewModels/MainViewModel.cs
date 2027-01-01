@@ -248,49 +248,48 @@ public partial class MainViewModel : ObservableObject
         var cts = new CancellationTokenSource();
         _cts = cts;
 
+        // 清理上一条临时提示，避免旧提示残留。
+        StatusText = string.Empty;
+
         Messages.Add(new ChatMessageViewModel(ChatMessageKind.User, text));
 
-        ChatMessageViewModel? assistant = null;
+        // 先在回复位置放一个助手占位气泡：等待模型/检索期间展示临时状态，
+        // 正文到达后原地流式追加，不再占用底部状态栏。
+        var assistant = new ChatMessageViewModel(ChatMessageKind.Assistant, string.Empty)
+        {
+            IsStreaming = true,
+            StatusText = "正在回复…",
+        };
+        Messages.Add(assistant);
+
         var progress = new Progress<AgentStreamEvent>(e =>
         {
             switch (e.Kind)
             {
                 case AgentStreamEventKind.AssistantText:
-                    if (assistant is null)
-                    {
-                        var message = new ChatMessageViewModel(ChatMessageKind.Assistant, string.Empty)
-                        {
-                            IsStreaming = true,
-                        };
-                        assistant = message;
-                        Messages.Add(message);
-                    }
-
+                    assistant.StatusText = string.Empty;
                     assistant.AppendText(e.Text);
                     break;
                 case AgentStreamEventKind.ToolCall:
-                    Messages.Add(new ChatMessageViewModel(ChatMessageKind.Tool, $"调用工具：{e.ToolName}"));
+                    AddBeforePendingAssistant(
+                        assistant,
+                        new ChatMessageViewModel(ChatMessageKind.Tool, $"调用工具：{e.ToolName}"));
                     break;
                 case AgentStreamEventKind.ToolResult:
-                    Messages.Add(new ChatMessageViewModel(ChatMessageKind.Tool, $"工具结果：{Truncate(e.Text, 240)}"));
+                    AddBeforePendingAssistant(
+                        assistant,
+                        new ChatMessageViewModel(ChatMessageKind.Tool, $"工具结果：{Truncate(e.Text, 240)}"));
                     break;
                 case AgentStreamEventKind.Error:
-                    Messages.Add(new ChatMessageViewModel(ChatMessageKind.Error, e.Text));
+                    AddBeforePendingAssistant(assistant, new ChatMessageViewModel(ChatMessageKind.Error, e.Text));
                     break;
                 case AgentStreamEventKind.Status:
-                    StatusText = e.Text;
+                    if (string.IsNullOrEmpty(assistant.Text))
+                    {
+                        assistant.StatusText = e.Text;
+                    }
                     break;
                 case AgentStreamEventKind.QaSources:
-                    if (assistant is null)
-                    {
-                        var message = new ChatMessageViewModel(ChatMessageKind.Assistant, string.Empty)
-                        {
-                            IsStreaming = true,
-                        };
-                        assistant = message;
-                        Messages.Add(message);
-                    }
-
                     assistant.SetSources(e.Sources ?? Array.Empty<KnowledgeQaSource>());
                     break;
             }
@@ -305,7 +304,7 @@ public partial class MainViewModel : ObservableObject
         }
         catch (OperationCanceledException)
         {
-            if (assistant is null)
+            if (string.IsNullOrEmpty(assistant.Text))
             {
                 Messages.Add(new ChatMessageViewModel(ChatMessageKind.Info, "已停止生成。"));
             }
@@ -316,9 +315,11 @@ public partial class MainViewModel : ObservableObject
         }
         finally
         {
-            if (assistant is not null)
+            assistant.IsStreaming = false;
+            assistant.StatusText = string.Empty;
+            if (assistant.Text.Length == 0 && assistant.Sources.Count == 0)
             {
-                assistant.IsStreaming = false;
+                Messages.Remove(assistant);
             }
 
             cts.Dispose();
@@ -835,11 +836,25 @@ public partial class MainViewModel : ObservableObject
         KnowledgeQaBadgeText = _agentService.IsKnowledgeQaEnabled
             ? (_agentService.IsRunning ? "知识库问答 · 检索中…" : "知识库问答 · 就绪")
             : string.Empty;
-        StatusText = _agentService.IsRunning
-            ? "正在生成…"
-            : _agentService.IsAgentReady
-                ? "就绪"
-                : "未就绪：请在设置中配置 API Key 与模型";
+    }
+
+    /// <summary>
+    /// 把工具/错误等 interim 消息放到尚未产生正文的助手占位气泡之前，
+    /// 让占位气泡始终停留在回复位置的最下方，正文到达后再原地追加。
+    /// </summary>
+    private void AddBeforePendingAssistant(ChatMessageViewModel assistant, ChatMessageViewModel message)
+    {
+        if (assistant.Text.Length == 0 && assistant.Sources.Count == 0)
+        {
+            var index = Messages.IndexOf(assistant);
+            if (index >= 0)
+            {
+                Messages.Insert(index, message);
+                return;
+            }
+        }
+
+        Messages.Add(message);
     }
 
     private static string MapRole(ChatMessageKind kind) => kind switch

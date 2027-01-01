@@ -24,6 +24,7 @@ public partial class MainWindow : Window
 
     private readonly MainViewModel _viewModel;
     private readonly IDialogService _dialogService;
+    private readonly DispatcherTimer _statusTimer;
 
     /// <summary>当前已订阅 <see cref="INotifyPropertyChanged.PropertyChanged"/> 的 DataContext。</summary>
     private INotifyPropertyChanged? _observedDataContext;
@@ -34,6 +35,13 @@ public partial class MainWindow : Window
 
         _viewModel = viewModel;
         _dialogService = dialogService;
+
+        _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
+        _statusTimer.Tick += (_, _) =>
+        {
+            _statusTimer.Stop();
+            _viewModel.StatusText = string.Empty;
+        };
 
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
@@ -75,6 +83,16 @@ public partial class MainWindow : Window
             || e.PropertyName == nameof(MainViewModel.IsSidebarCollapsed))
         {
             UpdateMinWidth();
+        }
+
+        if (string.IsNullOrEmpty(e.PropertyName)
+            || e.PropertyName == nameof(MainViewModel.StatusText))
+        {
+            _statusTimer.Stop();
+            if (!string.IsNullOrWhiteSpace(_viewModel.StatusText))
+            {
+                _statusTimer.Start();
+            }
         }
     }
 

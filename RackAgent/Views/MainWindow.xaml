@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:RackAgent.ViewModels"
         xmlns:views="clr-namespace:RackAgent.Views"
+        xmlns:converters="clr-namespace:RackAgent.Converters"
         Title="RackAgent"
         Height="760"
         Width="1000"
@@ -12,6 +13,12 @@
         SnapsToDevicePixels="True">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+
+        <!-- 气泡最大宽度随消息区变宽：78%，最小 680，封顶 1100 -->
+        <converters:ResponsiveBubbleWidthConverter x:Key="BubbleWidthConverter"
+                                                   Ratio="0.78"
+                                                   MinWidth="680"
+                                                   MaxWidth="1100" />
 
         <Style x:Key="RoundedButtonBase" TargetType="Button">
             <Setter Property="BorderThickness" Value="0" />
@@ -351,7 +358,6 @@
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
-                <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
 
             <Border Grid.Row="0" Background="White" BorderBrush="#E5EAF2" BorderThickness="0,0,0,1" Padding="18,14">
@@ -445,7 +451,7 @@
                                     <TextBlock Text="{Binding TimeText}" FontSize="11" Foreground="#94A3B8" />
                                 </StackPanel>
 
-                                <Border MaxWidth="680">
+                                <Border MaxWidth="{Binding ViewportWidth, RelativeSource={RelativeSource AncestorType={x:Type ScrollViewer}}, Converter={StaticResource BubbleWidthConverter}}">
                                     <Border.Style>
                                         <Style TargetType="Border">
                                             <Setter Property="CornerRadius" Value="14" />
@@ -485,7 +491,40 @@
                                     </Border.Style>
 
                                     <StackPanel>
+                                        <!-- 回复中的临时状态（正在回复… / 正在检索知识库…）展示在助手气泡内 -->
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <StackPanel.Style>
+                                                <Style TargetType="StackPanel">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding StatusText}" Value="">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </StackPanel.Style>
+                                            <Ellipse Width="6"
+                                                     Height="6"
+                                                     Fill="#2563EB"
+                                                     VerticalAlignment="Center"
+                                                     Margin="0,0,8,0" />
+                                            <TextBlock Text="{Binding StatusText}"
+                                                       FontSize="13"
+                                                       Foreground="#64748B"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+
                                         <Grid>
+                                            <Grid.Style>
+                                                <Style TargetType="Grid">
+                                                    <Setter Property="Visibility" Value="Visible" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding Text}" Value="">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Grid.Style>
                                             <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="14">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
@@ -579,6 +618,33 @@
                 </TextBlock.Style>
             </TextBlock>
 
+            <!-- 操作提示（保存/重命名失败等）以浮层短暂提示，不再占用底部状态栏 -->
+            <Border Grid.Row="1"
+                    HorizontalAlignment="Center"
+                    VerticalAlignment="Top"
+                    Margin="18,12,18,0"
+                    Background="#0F172A"
+                    CornerRadius="10"
+                    Padding="14,8"
+                    IsHitTestVisible="False"
+                    Panel.ZIndex="10">
+                <Border.Style>
+                    <Style TargetType="Border">
+                        <Setter Property="Visibility" Value="Visible" />
+                        <Setter Property="Opacity" Value="0.94" />
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding StatusText}" Value="">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </Border.Style>
+                <TextBlock Text="{Binding StatusText}"
+                           Foreground="#F8FAFC"
+                           FontSize="12"
+                           TextWrapping="Wrap" />
+            </Border>
+
             <Border Grid.Row="2" Background="White" BorderBrush="#E5EAF2" BorderThickness="0,1,0,0" Padding="18,12">
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -627,10 +693,6 @@
                             VerticalAlignment="Bottom"
                             Style="{StaticResource SendButtonStyle}" />
                 </Grid>
-            </Border>
-
-            <Border Grid.Row="3" Background="#0F172A" Padding="18,7">
-                <TextBlock Text="{Binding StatusText}" Foreground="#CBD5E1" FontSize="12" />
             </Border>
         </Grid>
     </Grid>
