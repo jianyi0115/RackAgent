@@ -37,6 +37,8 @@ public sealed class KnowledgeQaReindexService
         CancellationToken ct = default)
     {
         var normalized = (storageType ?? string.Empty).Trim().ToLowerInvariant();
+        // 禁用的文档不参与派生索引重建
+        bundles = bundles.Where(bundle => bundle.Info.IsEnabled).ToList();
         switch (normalized)
         {
             case "json":
@@ -97,7 +99,8 @@ public sealed class KnowledgeQaReindexService
         sqlite.EnsureSchema();
 
         var readyDocs = catalogDocuments
-            .Where(doc => string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase))
+            .Where(doc => string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase) &&
+                          doc.IsEnabled)
             .ToList();
         var expectedIds = readyDocs.Select(doc => doc.DocId).ToList();
         var validation = await sqlite.ValidateAsync(expectedIds, ct).ConfigureAwait(false);

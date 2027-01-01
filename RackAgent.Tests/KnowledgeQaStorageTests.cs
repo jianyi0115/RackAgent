@@ -1,6 +1,7 @@
 using System.IO;
 using Microsoft.Data.Sqlite;
 using RackAgent.KnowledgeQa;
+using RackAgent.KnowledgeQa.Ingestion;
 using RackAgent.KnowledgeQa.Storage;
 using Xunit;
 
@@ -318,6 +319,57 @@ public sealed class KnowledgeQaStorageTests : IDisposable
     public async Task StorageType_UnknownIsRejected()
     {
         Assert.Throws<KnowledgeQaStorageException>(() => StoragePipelineFactory.Create("bogus"));
+    }
+
+    [Fact]
+    public async Task Reindex_ExcludesDisabledDocuments_AndToggleUpdatesDerivedIndex()
+    {
+        var bundle1 = CreateBundle("doc1", "旧版手册");
+        var bundle2 = CreateBundle("doc2", "新版手册", summary: "零点校准与错误码 E102 说明");
+        var catalogStore = new KnowledgeQaCatalogStore();
+        catalogStore.Write(new CatalogDocument { Documents = { bundle1.Info, bundle2.Info } });
+        await StoragePipelineFactory.Create("json").WriteAsync(bundle1);
+        await StoragePipelineFactory.Create("json").WriteAsync(bundle2);
+
+        var engine = new KnowledgeQaEngine(new KnowledgeQaEngineOptions { StorageType = "sqlite_bm25" });
+        var library = new KnowledgeQaLibrary(engine);
+        var sqlite = new SqliteStorageLayer();
+        var bm25 = new SqliteBm25StorageLayer();
+
+        // 重建索引只包含启用文档
+        await library.ReindexAsync();
+        Assert.Equal(new[] { "doc1", "doc2" }, sqlite.ListDocumentIds().OrderBy(id => id).ToArray());
+        Assert.Equal(2, bm25.CountFtsRows());
+
+        // 禁用文档：保留 JSON/源文件，但从 SQLite/FTS 移除
+        await library.SetEnabledAsync("doc1", false);
+        Assert.False(catalogStore.Read().Documents.Single(doc => doc.DocId == "doc1").IsEnabled);
+        Assert.Equal(new[] { "doc2" }, sqlite.ListDocumentIds().ToArray());
+        Assert.Equal(1, bm25.CountFtsRows());
+        Assert.Contains("doc2", bm25.SearchDocumentIds("零点校准", 10));
+        Assert.DoesNotContain("doc1", bm25.SearchDocumentIds("零点校准", 10));
+        Assert.True(File.Exists(Path.Combine(KnowledgeQaPaths.JsonDocumentDirectory("doc1"), "tree.json")));
+
+        // 再次重建索引：禁用文档不参与，仍只有 doc2
+        await library.ReindexAsync();
+        Assert.Equal(new[] { "doc2" }, sqlite.ListDocumentIds().ToArray());
+        Assert.Equal(1, bm25.CountFtsRows());
+        Assert.Contains("doc2", bm25.SearchDocumentIds("零点校准", 10));
+        Assert.DoesNotContain("doc1", bm25.SearchDocumentIds("零点校准", 10));
+
+        // 启动校验也以“ready 且启用”的文档集合为准
+        var syncState = await engine.CreateReindexService().SynchronizeAsync(
+            "sqlite_bm25",
+            catalogStore.Read().Documents);
+        Assert.True(syncState.Valid);
+        Assert.False(syncState.Rebuilt);
+
+        // 重新启用：自动补回派生索引
+        await library.SetEnabledAsync("doc1", true);
+        Assert.True(catalogStore.Read().Documents.Single(doc => doc.DocId == "doc1").IsEnabled);
+        Assert.Equal(new[] { "doc1", "doc2" }, sqlite.ListDocumentIds().OrderBy(id => id).ToArray());
+        Assert.Equal(2, bm25.CountFtsRows());
+        Assert.Contains("doc1", bm25.SearchDocumentIds("零点校准", 10));
     }
 
     [Fact]

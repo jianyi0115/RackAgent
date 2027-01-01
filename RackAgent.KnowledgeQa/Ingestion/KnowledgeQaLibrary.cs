@@ -69,6 +69,21 @@ public sealed class KnowledgeQaLibrary : IKnowledgeQaLibrary
                 return;
             }
 
+            var storageType = (_engine.Options.StorageType ?? string.Empty).Trim().ToLowerInvariant();
+            if (enabled && storageType is "sqlite" or "sqlite_bm25")
+            {
+                // 启用：先把这个文档补回派生索引，失败则不改变启用状态
+                var bundle = _engine.JsonRepository.LoadBundle(info);
+                if (bundle is not null)
+                {
+                    await _engine.CreateSqlite().WriteAsync(bundle, ct).ConfigureAwait(false);
+                    if (storageType == "sqlite_bm25")
+                    {
+                        await _engine.CreateBm25().WriteAsync(bundle, ct).ConfigureAwait(false);
+                    }
+                }
+            }
+
             info.IsEnabled = enabled;
             await _engine.CatalogStore.WriteAsync(catalog, ct).ConfigureAwait(false);
 
@@ -87,6 +102,24 @@ public sealed class KnowledgeQaLibrary : IKnowledgeQaLibrary
             {
                 _logger?.LogWarning(ex, "同步启用状态到 doc.json 失败：{DocId}", docId);
             }
+
+            if (!enabled && storageType is "sqlite" or "sqlite_bm25")
+            {
+                // 禁用：从派生索引移除，但不删除 JSON/图片/源文件
+                try
+                {
+                    if (storageType == "sqlite_bm25")
+                    {
+                        await _engine.CreateBm25().DeleteAsync(docId, ct).ConfigureAwait(false);
+                    }
+
+                    await _engine.CreateSqlite().DeleteAsync(docId, ct).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger?.LogWarning(ex, "从派生索引移除禁用文档失败（下次重建会清理）：{DocId}", docId);
+                }
+            }
         }
         finally
         {
@@ -103,8 +136,10 @@ public sealed class KnowledgeQaLibrary : IKnowledgeQaLibrary
         try
         {
             var catalog = _engine.CatalogStore.Read();
+            // 禁用的文档不参与重建索引
             var readyDocs = catalog.Documents
-                .Where(doc => string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase))
+                .Where(doc => string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase) &&
+                              doc.IsEnabled)
                 .ToList();
             var bundles = _engine.JsonRepository.LoadAllBundles(readyDocs);
             if (bundles.Count != readyDocs.Count)
