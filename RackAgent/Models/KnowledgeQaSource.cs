@@ -38,17 +38,8 @@ public sealed class KnowledgeQaSource
 
     public List<KnowledgeQaSourceImage> Images { get; set; } = new();
 
-    [JsonIgnore]
-    public bool HasImages => Images.Count > 0;
-
-    [JsonIgnore]
-    public IReadOnlyList<string> ThumbnailPaths => Images.Select(image => image.Path).Take(4).ToList();
-
-    [JsonIgnore]
-    public string ScreenshotHeader => $"截图 ({Images.Count})";
-
-    [JsonIgnore]
-    public string MoreImagesText => Images.Count > 4 ? $"另有 {Images.Count - 4} 张图片" : string.Empty;
+    /// <summary>原文档相对 knowledge 根的路径，底部来源引用单击时打开。</summary>
+    public string? SourceFile { get; set; }
 
     [JsonIgnore]
     public string TitleWithVersion => string.IsNullOrWhiteSpace(DocVersion) ? DocTitle : $"{DocTitle} v{DocVersion}";

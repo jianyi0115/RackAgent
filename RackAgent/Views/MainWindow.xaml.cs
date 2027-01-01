@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
 using RackAgent.KnowledgeQa;
+using RackAgent.Models;
 using RackAgent.Services;
 using RackAgent.ViewModels;
 
@@ -137,22 +138,29 @@ public partial class MainWindow : Window
         Dispatcher.BeginInvoke(new Action(() => MessagesScroll.ScrollToEnd()), DispatcherPriority.Background);
     }
 
-    private void QaImage_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    private void QaSource_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
-        if (sender is FrameworkElement { DataContext: string relativePath } && !string.IsNullOrWhiteSpace(relativePath))
+        if (sender is FrameworkElement { DataContext: KnowledgeQaSource source } &&
+            !string.IsNullOrWhiteSpace(source.SourceFile))
         {
             try
             {
-                var absolutePath = KnowledgeQaPaths.ToAbsolute(relativePath);
-                if (File.Exists(absolutePath))
+                var absolutePath = KnowledgeQaPaths.ToAbsolute(source.SourceFile);
+                if (!File.Exists(absolutePath))
+                {
+                    _dialogService.ShowError("原文档不可用", "原文档已被删除或移动。");
+                }
+                else
                 {
                     Process.Start(new ProcessStartInfo(absolutePath) { UseShellExecute = true });
                 }
             }
-            catch
+            catch (Exception ex)
             {
-                // 文件已删除或无法打开时不影响会话显示
+                _dialogService.ShowError("无法打开文档", ex.Message);
             }
+
+            e.Handled = true;
         }
     }
 

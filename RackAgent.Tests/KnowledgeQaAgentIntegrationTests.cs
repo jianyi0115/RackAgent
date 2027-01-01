@@ -537,6 +537,7 @@ public sealed class KnowledgeQaAgentIntegrationTests
             Assert.Equal(image.ImageId, sourceImage.ImageId);
             Assert.Equal(image.StoragePath, sourceImage.Path);
             Assert.Equal("参数界面截图：显示 E102", sourceImage.Caption);
+            Assert.Equal($"library/sources/{info.DocId}/manual.docx", source.SourceFile);
         }
         finally
         {

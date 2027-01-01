@@ -17,6 +17,7 @@ public sealed class KnowledgeQaRuntime
     private readonly IKnowledgeQaRetriever _retriever;
     private readonly ILogger<KnowledgeQaRuntime> _logger;
     private readonly Dictionary<string, Dictionary<string, ImageMetadata>> _imageMetadataCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string?> _sourceFileCache = new(StringComparer.Ordinal);
     private IReadOnlyList<QaSource> _evidence = Array.Empty<QaSource>();
 
     public KnowledgeQaRuntime(
@@ -170,7 +171,31 @@ public sealed class KnowledgeQaRuntime
             LocatorStart = source.LocatorStart,
             LocatorEnd = source.LocatorEnd,
             Images = images,
+            SourceFile = GetSourceFile(source.DocId),
         };
+    }
+
+    private string? GetSourceFile(string docId)
+    {
+        if (_sourceFileCache.TryGetValue(docId, out var cached))
+        {
+            return cached;
+        }
+
+        string? sourceFile = null;
+        try
+        {
+            sourceFile = _engine.CatalogStore.Read().Documents
+                .FirstOrDefault(doc => string.Equals(doc.DocId, docId, StringComparison.Ordinal))
+                ?.SourceFile;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "读取来源原文档路径失败：{DocId}", docId);
+        }
+
+        _sourceFileCache[docId] = sourceFile;
+        return sourceFile;
     }
 
     public bool HasAnyReadyDocument()

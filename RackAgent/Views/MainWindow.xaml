@@ -12,7 +12,7 @@
         SnapsToDevicePixels="True">
     <Window.Resources>
         <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
-        <views:KnowledgeQaImageConverter x:Key="QaImageConverter" />
+
         <Style x:Key="RoundedButtonBase" TargetType="Button">
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Foreground" Value="White" />
@@ -535,76 +535,18 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate>
                                                     <Border Background="#F8FAFC" BorderBrush="#E5EAF2" BorderThickness="1"
-                                                            CornerRadius="8" Padding="8,6" Margin="0,0,0,6">
-                                                        <StackPanel>
-                                                            <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="#334155">
-                                                                <Run Text="[" Foreground="#2563EB" FontWeight="SemiBold" /><Run Text="{Binding Rank, Mode=OneWay}" Foreground="#2563EB" FontWeight="SemiBold" /><Run Text="]" Foreground="#2563EB" FontWeight="SemiBold" />
-                                                                <Run Text=" 《" /><Run Text="{Binding DocTitle, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="》" />
-                                                                <Run Text="{Binding DocVersion, Mode=OneWay}" Foreground="#64748B" />
-                                                                <Run Text=" · " Foreground="#94A3B8" />
-                                                                <Run Text="{Binding SectionPath, Mode=OneWay}" Foreground="#475569" />
-                                                                <Run Text=" · " Foreground="#94A3B8" />
-                                                                <Run Text="{Binding LocatorText, Mode=OneWay}" Foreground="#64748B" />
-                                                            </TextBlock>
-                                                            <Expander Margin="0,6,0,0" FontSize="11" Foreground="#475569">
-                                                                <Expander.Style>
-                                                                    <Style TargetType="Expander">
-                                                                        <Setter Property="Header" Value="{Binding ScreenshotHeader}" />
-                                                                        <Setter Property="Visibility" Value="Visible" />
-                                                                        <Style.Triggers>
-                                                                            <DataTrigger Binding="{Binding HasImages}" Value="False">
-                                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                                            </DataTrigger>
-                                                                        </Style.Triggers>
-                                                                    </Style>
-                                                                </Expander.Style>
-                                                                <StackPanel>
-                                                                    <ItemsControl ItemsSource="{Binding ThumbnailPaths}">
-                                                                        <ItemsControl.ItemsPanel>
-                                                                            <ItemsPanelTemplate>
-                                                                                <WrapPanel Orientation="Horizontal" />
-                                                                            </ItemsPanelTemplate>
-                                                                        </ItemsControl.ItemsPanel>
-                                                                        <ItemsControl.ItemTemplate>
-                                                                            <DataTemplate>
-                                                                                <Grid Width="96" Height="96" Margin="0,0,6,6"
-                                                                                      Background="#FFFFFF" ToolTip="点击打开原图">
-                                                                                    <Image Source="{Binding Converter={StaticResource QaImageConverter}}"
-                                                                                           Stretch="Uniform" Width="90" Height="90"
-                                                                                           MouseLeftButtonUp="QaImage_MouseLeftButtonUp">
-                                                                                        <Image.Style>
-                                                                                            <Style TargetType="Image">
-                                                                                                <Setter Property="Visibility" Value="Visible" />
-                                                                                                <Style.Triggers>
-                                                                                                    <DataTrigger Binding="{Binding Converter={StaticResource QaImageConverter}}" Value="{x:Null}">
-                                                                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                                                                    </DataTrigger>
-                                                                                                </Style.Triggers>
-                                                                                            </Style>
-                                                                                        </Image.Style>
-                                                                                    </Image>
-                                                                                    <TextBlock Text="原图已不可用" FontSize="10" Foreground="#94A3B8"
-                                                                                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                                               TextWrapping="Wrap" TextAlignment="Center">
-                                                                                        <TextBlock.Style>
-                                                                                            <Style TargetType="TextBlock">
-                                                                                                <Setter Property="Visibility" Value="Collapsed" />
-                                                                                                <Style.Triggers>
-                                                                                                    <DataTrigger Binding="{Binding Converter={StaticResource QaImageConverter}}" Value="{x:Null}">
-                                                                                                        <Setter Property="Visibility" Value="Visible" />
-                                                                                                    </DataTrigger>
-                                                                                                </Style.Triggers>
-                                                                                            </Style>
-                                                                                        </TextBlock.Style>
-                                                                                    </TextBlock>
-                                                                                </Grid>
-                                                                            </DataTemplate>
-                                                                        </ItemsControl.ItemTemplate>
-                                                                    </ItemsControl>
-                                                                    <TextBlock Text="{Binding MoreImagesText}" FontSize="10" Foreground="#94A3B8" />
-                                                                </StackPanel>
-                                                            </Expander>
-                                                        </StackPanel>
+                                                            CornerRadius="8" Padding="8,6" Margin="0,0,0,6"
+                                                            Cursor="Hand" ToolTip="点击打开原文档"
+                                                            MouseLeftButtonUp="QaSource_MouseLeftButtonUp">
+                                                        <TextBlock TextWrapping="Wrap" FontSize="12" Foreground="#334155">
+                                                            <Run Text="[" Foreground="#2563EB" FontWeight="SemiBold" /><Run Text="{Binding Rank, Mode=OneWay}" Foreground="#2563EB" FontWeight="SemiBold" /><Run Text="]" Foreground="#2563EB" FontWeight="SemiBold" />
+                                                            <Run Text=" 《" /><Run Text="{Binding DocTitle, Mode=OneWay}" FontWeight="SemiBold" /><Run Text="》" />
+                                                            <Run Text="{Binding DocVersion, Mode=OneWay}" Foreground="#64748B" />
+                                                            <Run Text=" · " Foreground="#94A3B8" />
+                                                            <Run Text="{Binding SectionPath, Mode=OneWay}" Foreground="#475569" />
+                                                            <Run Text=" · " Foreground="#94A3B8" />
+                                                            <Run Text="{Binding LocatorText, Mode=OneWay}" Foreground="#64748B" />
+                                                        </TextBlock>
                                                     </Border>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>

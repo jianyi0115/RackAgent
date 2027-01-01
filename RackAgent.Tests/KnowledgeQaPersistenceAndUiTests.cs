@@ -204,6 +204,7 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
                                 LocatorKind = "page",
                                 LocatorStart = 18,
                                 LocatorEnd = 20,
+                                SourceFile = "library/sources/doc1/manual.pdf",
                                 Images =
                                 {
                                     new KnowledgeQaSourceImage
@@ -247,6 +248,7 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
             Assert.Equal("images/doc1/page_018/img_001.png", persistedImage.Path);
             Assert.Equal("零点校准界面", persistedImage.Caption);
             Assert.Equal(18, persistedImage.PageNo);
+            Assert.Equal("library/sources/doc1/manual.pdf", persistedSource.SourceFile);
             Assert.Equal(2, saved.Version);
             var conversationJson = File.ReadAllText(Path.Combine(_dataDir, "conversations", viewModel.CurrentConversationId! + ".json"));
             Assert.Contains("\"sources\"", conversationJson);
@@ -260,6 +262,7 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
             Assert.Equal("校准模块", restoredSource.ModuleName);
             Assert.Equal("page", restoredSource.LocatorKind);
             Assert.Equal("img_doc1_001", Assert.Single(restoredSource.Images).ImageId);
+            Assert.Equal("library/sources/doc1/manual.pdf", restoredSource.SourceFile);
 
             // 旧会话（无 Sources、Version=1）照常加载，没有来源区域
             var legacy = store.Create("旧会话");
@@ -551,19 +554,10 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
     }
 
     [Fact]
-    public void UiWindows_ConstructAndImageConverterHandlesPresentAndMissingFiles()
+    public void UiWindows_Construct()
     {
         RunOnSta(() =>
         {
-            var imageDir = Path.Combine(_knowledgeDir, "images", "doc1", "page_001");
-            Directory.CreateDirectory(imageDir);
-            File.WriteAllBytes(Path.Combine(imageDir, "img_001.png"), TestFixtures.CreatePng(120, 90));
-
-            var converter = new KnowledgeQaImageConverter();
-            Assert.NotNull(converter.Convert("images/doc1/page_001/img_001.png", typeof(object), null, System.Globalization.CultureInfo.InvariantCulture));
-            Assert.Null(converter.Convert("images/doc1/page_001/missing.png", typeof(object), null, System.Globalization.CultureInfo.InvariantCulture));
-            Assert.Null(converter.Convert(null, typeof(object), null, System.Globalization.CultureInfo.InvariantCulture));
-
             var agent = new FakeMainAgentService();
             var store = new ConversationStore();
             var dialog = new FakeDialogService();
