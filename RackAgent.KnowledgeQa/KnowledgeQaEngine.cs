@@ -46,6 +46,8 @@ public interface IKnowledgeQaLibrary
     Task DeleteAsync(string docId, CancellationToken ct = default);
 
     Task ReindexAsync(CancellationToken ct = default);
+
+    Task ReindexAsync(IProgress<KnowledgeQaIngestProgress>? progress, CancellationToken ct = default);
 }
 
 /// <summary>

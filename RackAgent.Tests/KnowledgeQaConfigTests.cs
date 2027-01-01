@@ -213,6 +213,23 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         Assert.Equal(beforeInvalidJson, File.ReadAllText(store.SettingsFilePath));
         Assert.NotEqual(previousJson, beforeInvalidJson);
         Assert.Equal(0, agentService.ApplyCount);
+
+        // Agent 构建失败（如 SQLite/FTS 错误）时也必须留在窗口内并显示原因
+        store.Save(new AppSettings
+        {
+            DefaultModel = saved.DefaultModel,
+            Providers = saved.Providers,
+            SystemPrompt = "ok",
+            KnowledgeQa = new KnowledgeQaOptions { Enabled = true, StorageType = "json" },
+        });
+        viewModel.Load();
+        viewModel.SystemPrompt = "should not close";
+        agentService.IsAgentReady = false;
+        agentService.LastError = "知识库初始化失败：当前 SQLite 未启用 FTS5";
+        closed = null;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.Null(closed);
+        Assert.Contains("FTS5", viewModel.StatusMessage);
     }
 
     private sealed class FakeCredentialStore : ICredentialStore
@@ -239,7 +256,9 @@ public sealed class KnowledgeQaConfigTests : IDisposable
     {
         public int ApplyCount { get; set; }
         public bool IsRunning => false;
-        public bool IsAgentReady => true;
+        public bool IsAgentReady { get; set; } = true;
+        public bool IsKnowledgeQaEnabled { get; set; } = true;
+        public string? LastError { get; set; }
         public string? CurrentModel => "p / m";
         public string? CurrentProviderId => "p";
         public string? CurrentModelId => "m";

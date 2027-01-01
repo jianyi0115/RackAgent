@@ -5,6 +5,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using RackAgent.KnowledgeQa;
 using RackAgent.Models;
 using RackAgent.Services;
 
@@ -17,6 +18,8 @@ public partial class SettingsViewModel : ObservableObject
     private readonly IToolSetRegistry _toolSetRegistry;
     private readonly IAgentService _agentService;
     private readonly IModelCatalogService _modelCatalogService;
+    private readonly IKnowledgeQaLibrary? _knowledgeQaLibrary;
+    private readonly IDialogService? _dialogService;
     private readonly HashSet<string> _loadedProviderIds = new(StringComparer.OrdinalIgnoreCase);
     private KnowledgeQaOptions _knowledgeQa = new();
 
@@ -25,13 +28,17 @@ public partial class SettingsViewModel : ObservableObject
         ICredentialStore credentialStore,
         IToolSetRegistry toolSetRegistry,
         IAgentService agentService,
-        IModelCatalogService modelCatalogService)
+        IModelCatalogService modelCatalogService,
+        IKnowledgeQaLibrary? knowledgeQaLibrary = null,
+        IDialogService? dialogService = null)
     {
         _settingsStore = settingsStore;
         _credentialStore = credentialStore;
         _toolSetRegistry = toolSetRegistry;
         _agentService = agentService;
         _modelCatalogService = modelCatalogService;
+        _knowledgeQaLibrary = knowledgeQaLibrary;
+        _dialogService = dialogService;
     }
 
     public ObservableCollection<ToolSetItemViewModel> ToolSets { get; } = new();
@@ -60,6 +67,19 @@ public partial class SettingsViewModel : ObservableObject
     private bool knowledgeQaEnabled;
 
     [ObservableProperty]
+    private string knowledgeQaPath = string.Empty;
+
+    [ObservableProperty]
+    private string knowledgeQaStorageType = "json";
+
+    [ObservableProperty]
+    private string knowledgeQaStatusSummary = string.Empty;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ReindexKnowledgeQaCommand))]
+    private bool isReindexing;
+
+    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(FetchModelsCommand))]
     private bool isFetchingModels;
 
@@ -74,6 +94,7 @@ public partial class SettingsViewModel : ObservableObject
         StatusMessage = string.Empty;
         _knowledgeQa = settings.KnowledgeQa.Clone();
         KnowledgeQaEnabled = _knowledgeQa.Enabled;
+        RefreshKnowledgeQaStatus();
 
         _loadedProviderIds.Clear();
         Providers.Clear();
@@ -329,8 +350,79 @@ public partial class SettingsViewModel : ObservableObject
             _toolSetRegistry.SetRequireConfirmation(item.Id, item.RequireConfirmation);
         }
 
+        _knowledgeQa = knowledgeQa;
         await _agentService.ApplySettingsAsync(settings);
+        if (!_agentService.IsAgentReady)
+        {
+            StatusMessage = _agentService.LastError ?? "Agent 构建失败，请检查配置。";
+            return;
+        }
+
+        RefreshKnowledgeQaStatus();
         RequestClose?.Invoke(true);
+    }
+
+    [RelayCommand]
+    private async Task OpenKnowledgeLibraryAsync()
+    {
+        if (_dialogService is not null)
+        {
+            await _dialogService.ShowKnowledgeLibraryAsync();
+        }
+
+        RefreshKnowledgeQaStatus();
+    }
+
+    private bool CanReindexKnowledgeQa() => !IsReindexing && _knowledgeQaLibrary is not null;
+
+    [RelayCommand(CanExecute = nameof(CanReindexKnowledgeQa))]
+    private async Task ReindexKnowledgeQaAsync()
+    {
+        if (_knowledgeQaLibrary is null)
+        {
+            return;
+        }
+
+        IsReindexing = true;
+        StatusMessage = "正在重建索引…";
+        try
+        {
+            var progress = new Progress<KnowledgeQaIngestProgress>(p => StatusMessage = p.Message);
+            await _knowledgeQaLibrary.ReindexAsync(progress, CancellationToken.None);
+            StatusMessage = "索引重建完成。";
+            RefreshKnowledgeQaStatus();
+        }
+        catch (Exception ex)
+        {
+            StatusMessage = $"索引重建失败：{ex.Message}";
+        }
+        finally
+        {
+            IsReindexing = false;
+        }
+    }
+
+    private void RefreshKnowledgeQaStatus()
+    {
+        KnowledgeQaPath = KnowledgeQaPaths.Root;
+        KnowledgeQaStorageType = _knowledgeQa.StorageType;
+        var documentText = "0 活动 · 0 全部";
+        try
+        {
+            if (_knowledgeQaLibrary is not null)
+            {
+                var docs = _knowledgeQaLibrary.List();
+                var active = docs.Count(doc =>
+                    doc.IsActive && string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase));
+                documentText = $"{active} 活动 · {docs.Count} 全部";
+            }
+        }
+        catch (Exception ex)
+        {
+            documentText = $"读取失败：{ex.Message}";
+        }
+
+        KnowledgeQaStatusSummary = $"存储模式：{KnowledgeQaStorageType}　文档：{documentText}　索引状态：就绪";
     }
 
     [RelayCommand]

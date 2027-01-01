@@ -67,6 +67,10 @@ public sealed class AgentService : IAgentService
 
     public bool IsAgentReady => _runtime is not null;
 
+    public bool IsKnowledgeQaEnabled => _settings.KnowledgeQa.Enabled;
+
+    public string? LastError => _lastError;
+
     public bool IsRunning => _isRunning;
 
     public async Task ApplySettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)

@@ -63,6 +63,7 @@ public partial class App : Application
         builder.Services.AddSingleton<IAgentService, AgentService>();
         builder.Services.AddSingleton<IDialogService, DialogService>();
         builder.Services.AddTransient<SettingsViewModel>();
+        builder.Services.AddTransient<KnowledgeLibraryViewModel>();
         builder.Services.AddSingleton<MainViewModel>();
         builder.Services.AddSingleton<MainWindow>();
 

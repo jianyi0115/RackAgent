@@ -8,6 +8,10 @@ public interface IAgentService
 
     bool IsAgentReady { get; }
 
+    bool IsKnowledgeQaEnabled { get; }
+
+    string? LastError { get; }
+
     string? CurrentModel { get; }
 
     /// <summary>当前默认模型的提供商 id，用于会话文件的模型快照（设计 §3.2）。</summary>

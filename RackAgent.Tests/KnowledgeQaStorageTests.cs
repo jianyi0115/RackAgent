@@ -314,4 +314,92 @@ public sealed class KnowledgeQaStorageTests : IDisposable
     {
         Assert.Throws<KnowledgeQaStorageException>(() => StoragePipelineFactory.Create("bogus"));
     }
+
+    [Fact]
+    public void KnowledgeRoot_DefaultsToBaseDirectoryKnowledge_AndEnvOverrides()
+    {
+        var previous = Environment.GetEnvironmentVariable(KnowledgeEnv);
+        try
+        {
+            Environment.SetEnvironmentVariable(KnowledgeEnv, null);
+            Assert.Equal(Path.Combine(AppContext.BaseDirectory, "knowledge"), KnowledgeQaPaths.Root);
+
+            Environment.SetEnvironmentVariable(KnowledgeEnv, _root);
+            Assert.Equal(Path.GetFullPath(_root), KnowledgeQaPaths.Root);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(KnowledgeEnv, previous);
+        }
+    }
+
+    [Fact]
+    public async Task KnowledgeDirectory_CanBeCopiedWithExe_RelativePathsRemainUsable()
+    {
+        var bundle = CreateBundle();
+        await StoragePipelineFactory.Create("json").WriteAsync(bundle);
+        var imageAbsolute = KnowledgeQaPaths.ToAbsolute(bundle.Images.Images[0].StoragePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(imageAbsolute)!);
+        await File.WriteAllBytesAsync(imageAbsolute, new byte[] { 1, 2, 3 });
+        var sourceAbsolute = KnowledgeQaPaths.ToAbsolute(bundle.Info.SourceFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(sourceAbsolute)!);
+        await File.WriteAllBytesAsync(sourceAbsolute, new byte[] { 4, 5, 6 });
+        var catalogStore = new KnowledgeQaCatalogStore();
+        catalogStore.Write(new CatalogDocument { Documents = { bundle.Info } });
+
+        var relocated = TestPaths.CreateTempDirectory("relocated");
+        try
+        {
+            CopyDirectory(KnowledgeQaPaths.Root, relocated);
+            Environment.SetEnvironmentVariable(KnowledgeEnv, relocated);
+
+            var repository = new JsonKnowledgeQaRepository();
+            Assert.NotNull(repository.GetTree("doc1"));
+            Assert.NotNull(repository.GetParentChunk("doc1", "n0002"));
+            var images = repository.GetImages("doc1")!;
+            var imagePath = images.Images.Single().StoragePath;
+            Assert.Equal($"images/doc1/page_001/img_001.png", imagePath);
+            Assert.True(File.Exists(KnowledgeQaPaths.ToAbsolute(imagePath)));
+            Assert.True(File.Exists(KnowledgeQaPaths.ToAbsolute(bundle.Info.SourceFile)));
+            Assert.Single(new KnowledgeQaCatalogStore().Read().Documents);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(KnowledgeEnv, _root);
+            TestPaths.TryDelete(relocated);
+        }
+    }
+
+    [Fact]
+    public async Task SqliteReadRepository_FallsBackToJsonWhenDatabaseCorrupted()
+    {
+        var bundle = CreateBundle();
+        await StoragePipelineFactory.Create("json").WriteAsync(bundle);
+        await StoragePipelineFactory.Create("sqlite").WriteAsync(bundle);
+        var engine = new KnowledgeQaEngine(new KnowledgeQaEngineOptions { StorageType = "sqlite" });
+        var repository = engine.CreateReadRepository();
+        Assert.Equal("n0002", repository.GetTree("doc1")!.Roots[0].Children[0].NodeId);
+
+        File.WriteAllBytes(KnowledgeQaPaths.DatabaseFile, new byte[] { 1, 2, 3, 4 });
+        var tree = repository.GetTree("doc1");
+        Assert.NotNull(tree);
+        Assert.Equal("n0002", tree!.Roots[0].Children[0].NodeId);
+        Assert.NotNull(repository.GetParentChunk("doc1", "n0002"));
+    }
+
+    private static void CopyDirectory(string source, string destination)
+    {
+        Directory.CreateDirectory(destination);
+        foreach (var directory in Directory.EnumerateDirectories(source, "*", SearchOption.AllDirectories))
+        {
+            Directory.CreateDirectory(Path.Combine(destination, Path.GetRelativePath(source, directory)));
+        }
+
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var target = Path.Combine(destination, Path.GetRelativePath(source, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            File.Copy(file, target, overwrite: true);
+        }
+    }
 }

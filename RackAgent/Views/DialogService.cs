@@ -39,6 +39,21 @@ public sealed class DialogService(IServiceProvider services) : IDialogService
         return Task.FromResult(result);
     }
 
+    public Task ShowKnowledgeLibraryAsync()
+    {
+        var viewModel = services.GetRequiredService<KnowledgeLibraryViewModel>();
+        viewModel.Load();
+
+        var window = new KnowledgeLibraryWindow
+        {
+            DataContext = viewModel,
+            Owner = Application.Current?.MainWindow,
+        };
+        ApplyOwner(window);
+        window.ShowDialog();
+        return Task.CompletedTask;
+    }
+
     public async Task<bool> ConfirmToolCallAsync(string toolName, string argumentsSummary)
     {
         var dispatcher = Application.Current?.Dispatcher;

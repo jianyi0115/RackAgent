@@ -28,6 +28,18 @@ public sealed class KnowledgeQaSource
     public List<string> ImagePaths { get; set; } = new();
 
     [JsonIgnore]
+    public bool HasImages => ImagePaths.Count > 0;
+
+    [JsonIgnore]
+    public IReadOnlyList<string> ThumbnailPaths => ImagePaths.Take(4).ToList();
+
+    [JsonIgnore]
+    public string ScreenshotHeader => $"截图 ({ImagePaths.Count})";
+
+    [JsonIgnore]
+    public string MoreImagesText => ImagePaths.Count > 4 ? $"另有 {ImagePaths.Count - 4} 张图片" : string.Empty;
+
+    [JsonIgnore]
     public string TitleWithVersion => string.IsNullOrWhiteSpace(DocVersion) ? DocTitle : $"{DocTitle} v{DocVersion}";
 
     [JsonIgnore]

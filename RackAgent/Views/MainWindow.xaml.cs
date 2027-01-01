@@ -2,9 +2,12 @@
 
 using System.Collections.Specialized;
 using System.ComponentModel;
+using System.Diagnostics;
+using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Threading;
+using RackAgent.KnowledgeQa;
 using RackAgent.Services;
 using RackAgent.ViewModels;
 
@@ -132,6 +135,25 @@ public partial class MainWindow : Window
     private void ScrollToEnd()
     {
         Dispatcher.BeginInvoke(new Action(() => MessagesScroll.ScrollToEnd()), DispatcherPriority.Background);
+    }
+
+    private void QaImage_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is FrameworkElement { DataContext: string relativePath } && !string.IsNullOrWhiteSpace(relativePath))
+        {
+            try
+            {
+                var absolutePath = KnowledgeQaPaths.ToAbsolute(relativePath);
+                if (File.Exists(absolutePath))
+                {
+                    Process.Start(new ProcessStartInfo(absolutePath) { UseShellExecute = true });
+                }
+            }
+            catch
+            {
+                // 文件已删除或无法打开时不影响会话显示
+            }
+        }
     }
 
     private void InputBox_PreviewKeyDown(object sender, KeyEventArgs e)

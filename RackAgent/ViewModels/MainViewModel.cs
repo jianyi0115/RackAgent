@@ -144,6 +144,12 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string toolCountText = string.Empty;
 
+    [ObservableProperty]
+    private bool isKnowledgeQaVisible;
+
+    [ObservableProperty]
+    private string knowledgeQaBadgeText = string.Empty;
+
     public event EventHandler? ContentUpdated;
 
     /// <summary>
@@ -270,6 +276,22 @@ public partial class MainViewModel : ObservableObject
                     break;
                 case AgentStreamEventKind.Error:
                     Messages.Add(new ChatMessageViewModel(ChatMessageKind.Error, e.Text));
+                    break;
+                case AgentStreamEventKind.Status:
+                    StatusText = e.Text;
+                    break;
+                case AgentStreamEventKind.QaSources:
+                    if (assistant is null)
+                    {
+                        var message = new ChatMessageViewModel(ChatMessageKind.Assistant, string.Empty)
+                        {
+                            IsStreaming = true,
+                        };
+                        assistant = message;
+                        Messages.Add(message);
+                    }
+
+                    assistant.SetSources(e.Sources ?? Array.Empty<KnowledgeQaSource>());
                     break;
             }
 
@@ -693,6 +715,7 @@ public partial class MainViewModel : ObservableObject
                 Role = MapRole(message.Kind),
                 Text = message.Text,
                 Timestamp = message.Timestamp,
+                Sources = message.Sources.Count > 0 ? message.Sources.ToList() : null,
             });
         }
 
@@ -704,7 +727,13 @@ public partial class MainViewModel : ObservableObject
         Messages.Clear();
         foreach (var message in document.Messages)
         {
-            Messages.Add(new ChatMessageViewModel(ParseKind(message.Role), message.Text, message.Timestamp));
+            var viewModel = new ChatMessageViewModel(ParseKind(message.Role), message.Text, message.Timestamp);
+            if (message.Sources is { Count: > 0 })
+            {
+                viewModel.SetSources(message.Sources);
+            }
+
+            Messages.Add(viewModel);
         }
     }
 
@@ -802,6 +831,10 @@ public partial class MainViewModel : ObservableObject
             .ToList();
         var toolCount = enabledSets.Sum(set => set.Tools.Count);
         ToolCountText = $"工具集 {enabledSets.Count} · 工具 {toolCount}";
+        IsKnowledgeQaVisible = _agentService.IsKnowledgeQaEnabled;
+        KnowledgeQaBadgeText = _agentService.IsKnowledgeQaEnabled
+            ? (_agentService.IsRunning ? "知识库问答 · 检索中…" : "知识库问答 · 就绪")
+            : string.Empty;
         StatusText = _agentService.IsRunning
             ? "正在生成…"
             : _agentService.IsAgentReady

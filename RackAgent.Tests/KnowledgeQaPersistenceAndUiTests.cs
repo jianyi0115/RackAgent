@@ -1,0 +1,501 @@
+using System.Collections.ObjectModel;
+using System.IO;
+using System.Runtime.ExceptionServices;
+using System.Threading;
+using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Logging.Abstractions;
+using RackAgent.KnowledgeQa;
+using RackAgent.Models;
+using RackAgent.Services;
+using RackAgent.ViewModels;
+using RackAgent.Views;
+using Xunit;
+
+namespace RackAgent.Tests;
+
+public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
+{
+    private const string KnowledgeEnv = "RackAGENT_KNOWLEDGE_DIR";
+    private const string DataEnv = "RackAGENT_DATA_DIR";
+    private readonly string _root = TestPaths.CreateTempDirectory("ui");
+    private readonly string _dataDir;
+    private readonly string _knowledgeDir;
+
+    public KnowledgeQaPersistenceAndUiTests()
+    {
+        _dataDir = Path.Combine(_root, "data");
+        _knowledgeDir = Path.Combine(_root, "knowledge");
+        Directory.CreateDirectory(_dataDir);
+        Directory.CreateDirectory(_knowledgeDir);
+        Environment.SetEnvironmentVariable(DataEnv, _dataDir);
+        Environment.SetEnvironmentVariable(KnowledgeEnv, _knowledgeDir);
+    }
+
+    public void Dispose()
+    {
+        Environment.SetEnvironmentVariable(DataEnv, null);
+        Environment.SetEnvironmentVariable(KnowledgeEnv, null);
+        TestPaths.TryDelete(_root);
+    }
+
+    private sealed class InlineSyncContext : SynchronizationContext
+    {
+        public override void Post(SendOrPostCallback d, object? state) => d(state);
+
+        public override void Send(SendOrPostCallback d, object? state) => d(state);
+    }
+
+    private static void RunWithInlineSyncContext(Func<Task> action)
+    {
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(new InlineSyncContext());
+        try
+        {
+            action().GetAwaiter().GetResult();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    private static void RunOnSta(Action action)
+    {
+        Exception? captured = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception ex)
+            {
+                captured = ex;
+            }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (captured is not null)
+        {
+            ExceptionDispatchInfo.Capture(captured).Throw();
+        }
+    }
+
+    private sealed class FakeUiStateStore : IUiStateStore
+    {
+        public bool IsSidebarCollapsed { get; set; }
+    }
+
+    private sealed class FakeDialogService : IDialogService
+    {
+        public Queue<bool> ConfirmResults { get; } = new();
+        public int ShowKnowledgeLibraryCalls { get; private set; }
+        public bool LastConfirmResult { get; set; } = true;
+
+        public Task<bool> ShowSettingsAsync() => Task.FromResult(true);
+
+        public Task ShowKnowledgeLibraryAsync()
+        {
+            ShowKnowledgeLibraryCalls++;
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> ConfirmToolCallAsync(string toolName, string argumentsSummary) => Task.FromResult(true);
+
+        public void ShowError(string title, string message)
+        {
+        }
+
+        public Task<string?> PromptAsync(string title, string message, string? initialValue = null) =>
+            Task.FromResult<string?>(initialValue);
+
+        public Task<bool> ConfirmAsync(string title, string message) =>
+            Task.FromResult(ConfirmResults.Count > 0 ? ConfirmResults.Dequeue() : LastConfirmResult);
+    }
+
+    private sealed class FakeEmptyToolRegistry : IToolSetRegistry
+    {
+        public IReadOnlyList<ToolSetDescriptor> ToolSets => Array.Empty<ToolSetDescriptor>();
+        public event EventHandler? Changed { add { } remove { } }
+        public void Load(IEnumerable<ToolSetDescriptor> descriptors) { }
+        public void SetEnabled(string id, bool enabled) { }
+        public void SetRequireConfirmation(string id, bool requireConfirmation) { }
+        public IReadOnlyList<AIFunction> GetEnabledTools() => Array.Empty<AIFunction>();
+    }
+
+    private sealed class FakeMainAgentService : IAgentService
+    {
+        public Func<string, IProgress<AgentStreamEvent>, CancellationToken, Task>? SendHandler { get; set; }
+
+        public bool IsRunning { get; private set; }
+        public bool IsAgentReady => true;
+        public bool IsKnowledgeQaEnabled { get; set; } = true;
+        public string? LastError => null;
+        public string? CurrentModel => "P / m";
+        public string? CurrentProviderId => "p";
+        public string? CurrentModelId => "m";
+        public event EventHandler? Changed { add { } remove { } }
+
+        public Task ApplySettingsAsync(AppSettings settings, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ResetSessionAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<string?> ExportSessionAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>("{\"stateBag\":{}}");
+        public Task RestoreSessionAsync(string? sessionJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SwitchConversationAsync(string? sessionJson, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public async Task SendAsync(string input, IProgress<AgentStreamEvent> progress, CancellationToken cancellationToken)
+        {
+            IsRunning = true;
+            try
+            {
+                if (SendHandler is not null)
+                {
+                    await SendHandler(input, progress, cancellationToken);
+                }
+            }
+            finally
+            {
+                IsRunning = false;
+            }
+        }
+    }
+
+    private static MainViewModel CreateMainViewModel(IAgentService agentService, IConversationStore store, IDialogService dialog) =>
+        new(
+            agentService,
+            new FakeEmptyToolRegistry(),
+            dialog,
+            store,
+            new FakeUiStateStore(),
+            NullLogger<MainViewModel>.Instance);
+
+    [Fact]
+    public void MainViewModel_PersistsQaSources_AndRestoresThem_OldSessionWithoutSourcesStillLoads()
+    {
+        RunWithInlineSyncContext(async () =>
+        {
+            var store = new ConversationStore();
+            var dialog = new FakeDialogService();
+            var agent = new FakeMainAgentService
+            {
+                SendHandler = (input, progress, _) =>
+                {
+                    progress.Report(new AgentStreamEvent(AgentStreamEventKind.Status, "正在检索知识库…"));
+                    progress.Report(new AgentStreamEvent(AgentStreamEventKind.AssistantText, "根据资料 [1]，零点校准步骤。"));
+                    progress.Report(new AgentStreamEvent(
+                        AgentStreamEventKind.QaSources,
+                        string.Empty,
+                        null,
+                        new[]
+                        {
+                            new KnowledgeQaSource
+                            {
+                                Rank = 1,
+                                DocId = "doc1",
+                                NodeId = "n0002",
+                                DocTitle = "操作手册",
+                                DocVersion = "1.0",
+                                ModuleName = "校准模块",
+                                SectionPath = "第一章 > 1.1 零点校准",
+                                LocatorKind = "page",
+                                LocatorStart = 18,
+                                LocatorEnd = 20,
+                                ImagePaths = { "images/doc1/page_018/img_001.png" },
+                            },
+                        }));
+                    return Task.CompletedTask;
+                },
+            };
+
+            var viewModel = CreateMainViewModel(agent, store, dialog);
+            await viewModel.InitializeAsync();
+            Assert.True(viewModel.IsKnowledgeQaVisible);
+            Assert.Contains("知识库问答", viewModel.KnowledgeQaBadgeText);
+
+            viewModel.InputText = "零点校准";
+            await viewModel.SendCommand.ExecuteAsync(null);
+
+            Assert.Contains(viewModel.Messages, m => m.Kind == ChatMessageKind.User && m.Text == "零点校准");
+            var assistant = viewModel.Messages.Single(m => m.Kind == ChatMessageKind.Assistant);
+            var source = Assert.Single(assistant.Sources);
+            Assert.Equal(1, source.Rank);
+            Assert.Equal("操作手册", source.DocTitle);
+            Assert.Equal("第 18–20 页", source.LocatorText);
+
+            // 会话落盘：正文 JSON 只有结构化 Sources，不含父块全文
+            var saved = store.Load(viewModel.CurrentConversationId!)!;
+            var persistedAssistant = saved.Messages.Single(m => m.Role == "assistant");
+            var persistedSource = Assert.Single(persistedAssistant.Sources!);
+            Assert.Equal("doc1", persistedSource.DocId);
+            Assert.Equal("n0002", persistedSource.NodeId);
+            Assert.Equal("第一章 > 1.1 零点校准", persistedSource.SectionPath);
+            Assert.Equal(new[] { "images/doc1/page_018/img_001.png" }, persistedSource.ImagePaths);
+            Assert.Equal(2, saved.Version);
+            var conversationJson = File.ReadAllText(Path.Combine(_dataDir, "conversations", viewModel.CurrentConversationId! + ".json"));
+            Assert.Contains("\"sources\"", conversationJson);
+
+            // 重新打开会话（新 MainViewModel）来源恢复
+            var reopened = CreateMainViewModel(agent, store, dialog);
+            await reopened.InitializeAsync();
+            var restoredAssistant = reopened.Messages.Single(m => m.Kind == ChatMessageKind.Assistant);
+            var restoredSource = Assert.Single(restoredAssistant.Sources);
+            Assert.Equal("doc1", restoredSource.DocId);
+            Assert.Equal("校准模块", restoredSource.ModuleName);
+            Assert.Equal("page", restoredSource.LocatorKind);
+
+            // 旧会话（无 Sources、Version=1）照常加载，没有来源区域
+            var legacy = store.Create("旧会话");
+            legacy.Version = 1;
+            legacy.Messages.Add(new PersistedMessage { Role = "user", Text = "旧问题" });
+            legacy.Messages.Add(new PersistedMessage { Role = "assistant", Text = "旧回答" });
+            Assert.True(store.Save(legacy));
+            store.SetActive(legacy.Id);
+
+            var legacyViewModel = CreateMainViewModel(agent, store, dialog);
+            await legacyViewModel.InitializeAsync();
+            Assert.Equal(2, legacyViewModel.Messages.Count);
+            Assert.All(legacyViewModel.Messages, message => Assert.Empty(message.Sources));
+            Assert.Contains(legacyViewModel.Messages, message => message.Text == "旧回答");
+        });
+    }
+
+    private sealed class FakeKnowledgeQaLibrary : IKnowledgeQaLibrary
+    {
+        public List<KnowledgeQaDocumentInfo> Documents { get; } = new();
+        public int DeleteCalls { get; private set; }
+        public int ReindexCalls { get; private set; }
+
+        public IReadOnlyList<KnowledgeQaDocumentInfo> List() => Documents.ToList();
+
+        public Task DeleteAsync(string docId, CancellationToken ct = default)
+        {
+            DeleteCalls++;
+            Documents.RemoveAll(doc => doc.DocId == docId);
+            return Task.CompletedTask;
+        }
+
+        public Task ReindexAsync(CancellationToken ct = default) => ReindexAsync(null, ct);
+
+        public Task ReindexAsync(IProgress<KnowledgeQaIngestProgress>? progress, CancellationToken ct = default)
+        {
+            ReindexCalls++;
+            progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Ready, 100, "索引重建完成。"));
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class FakeKnowledgeQaIngestor : IKnowledgeQaIngestor
+    {
+        public List<KnowledgeQaImportRequest> Requests { get; } = new();
+        public Func<KnowledgeQaImportRequest, IProgress<KnowledgeQaIngestProgress>?, CancellationToken, Task<KnowledgeQaDocumentInfo>>? Handler { get; set; }
+
+        public Task<KnowledgeQaDocumentInfo> ImportAsync(
+            KnowledgeQaImportRequest request,
+            IProgress<KnowledgeQaIngestProgress>? progress,
+            CancellationToken ct = default)
+        {
+            Requests.Add(request);
+            if (Handler is not null)
+            {
+                return Handler(request, progress, ct);
+            }
+
+            progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Writing, 90, "正在写入知识库…"));
+            return Task.FromResult(new KnowledgeQaDocumentInfo
+            {
+                DocId = "new-doc-" + Requests.Count,
+                DocKey = KnowledgeQaIdentity.NormalizeKey(request.Title, request.ModuleName),
+                Title = request.Title,
+                Version = request.Version,
+                ModuleName = request.ModuleName,
+                DocType = request.DocType,
+                Status = KnowledgeQaConstants.StatusReady,
+                IsActive = true,
+                SourceFile = "library/sources/x/manual.pdf",
+                SourceSha256 = "sha",
+            });
+        }
+    }
+
+    private static KnowledgeQaDocumentInfo MakeDoc(string id, string title, string status, bool active) => new()
+    {
+        DocId = id,
+        DocKey = id,
+        Title = title,
+        Version = "1.0",
+        ModuleName = "模块",
+        Status = status,
+        IsActive = active,
+        Error = status == "failed" ? "扫描页" : null,
+    };
+
+    [Fact]
+    public void KnowledgeLibraryViewModel_ListFilterImportConflictReindexDelete()
+    {
+        RunWithInlineSyncContext(async () =>
+        {
+            var library = new FakeKnowledgeQaLibrary();
+            library.Documents.Add(MakeDoc("active", "活动文档", "ready", true));
+            library.Documents.Add(MakeDoc("archived", "归档文档", "ready", false));
+            library.Documents.Add(MakeDoc("failed", "失败文档", "failed", false));
+            var ingestor = new FakeKnowledgeQaIngestor();
+            var dialog = new FakeDialogService();
+            var engine = new KnowledgeQaEngine(new KnowledgeQaEngineOptions { StorageType = "json" });
+            var vm = new KnowledgeLibraryViewModel(library, ingestor, dialog, engine, NullLogger<KnowledgeLibraryViewModel>.Instance);
+            vm.Load();
+
+            Assert.Equal(new[] { "活动文档", "失败文档" }, vm.Documents.Select(d => d.Title).ToArray());
+            Assert.Contains("1 活动 · 3 全部", vm.StatusSummary);
+            Assert.Contains("✕ 失败", vm.Documents.Single(d => d.Title == "失败文档").StatusText);
+
+            vm.ShowArchived = true;
+            Assert.Equal(3, vm.Documents.Count);
+            Assert.Contains(vm.Documents, d => d.StatusText.Contains("已归档"));
+
+            var filePath = Path.Combine(_root, "manual.docx");
+            File.WriteAllText(filePath, "dummy");
+            vm.ImportFilePath = filePath;
+            vm.Title = "新手册";
+            vm.ModuleName = "校准模块";
+            vm.Version = "2.0";
+            await vm.ImportCommand.ExecuteAsync(null);
+            Assert.Single(ingestor.Requests);
+            Assert.Equal("新手册", ingestor.Requests[0].Title);
+            Assert.Equal("校准模块", ingestor.Requests[0].ModuleName);
+            Assert.Equal("2.0", ingestor.Requests[0].Version);
+            Assert.Contains("已导入", vm.StatusMessage);
+            Assert.False(vm.IsImporting);
+
+            // 版本冲突：确认后第二次带 ReplaceExistingVersion=true
+            var calls = 0;
+            ingestor.Handler = (request, _, _) =>
+            {
+                calls++;
+                if (calls == 1)
+                {
+                    throw new KnowledgeQaVersionConflictException("active", "已存在同一文档的另一个版本，是否替换为新的活动版本？旧版本将归档。");
+                }
+
+                Assert.True(request.ReplaceExistingVersion);
+                return Task.FromResult(MakeDoc("new-version", request.Title, "ready", true));
+            };
+            dialog.ConfirmResults.Enqueue(true);
+            await vm.ImportCommand.ExecuteAsync(null);
+            Assert.Equal(3, ingestor.Requests.Count);
+            Assert.Contains("新版本", vm.StatusMessage);
+
+            // 取消
+            ingestor.Handler = (_, _, _) => throw new OperationCanceledException();
+            await vm.ImportCommand.ExecuteAsync(null);
+            Assert.Contains("已取消", vm.StatusMessage);
+
+            // 重建索引
+            await vm.ReindexCommand.ExecuteAsync(null);
+            Assert.Equal(1, library.ReindexCalls);
+            Assert.Contains("完成", vm.StatusMessage);
+
+            // 删除（需要确认）
+            dialog.ConfirmResults.Enqueue(true);
+            var item = vm.Documents.First(d => d.DocId == "active");
+            await vm.DeleteCommand.ExecuteAsync(item);
+            Assert.Equal(1, library.DeleteCalls);
+            Assert.DoesNotContain(vm.Documents, d => d.DocId == "active");
+            Assert.Contains("已删除", vm.StatusMessage);
+        });
+    }
+
+    [Fact]
+    public void KnowledgeLibraryViewModel_ImportPreflightRequiresFileAndVersion()
+    {
+        RunWithInlineSyncContext(async () =>
+        {
+            var library = new FakeKnowledgeQaLibrary();
+            var ingestor = new FakeKnowledgeQaIngestor();
+            var dialog = new FakeDialogService();
+            var engine = new KnowledgeQaEngine();
+            var vm = new KnowledgeLibraryViewModel(library, ingestor, dialog, engine, NullLogger<KnowledgeLibraryViewModel>.Instance);
+            vm.Load();
+
+            await vm.ImportCommand.ExecuteAsync(null);
+            Assert.Contains("请选择", vm.StatusMessage);
+            Assert.Empty(ingestor.Requests);
+
+            vm.ImportFilePath = Path.Combine(_root, "missing.docx");
+            await vm.ImportCommand.ExecuteAsync(null);
+            Assert.Contains("请选择", vm.StatusMessage);
+
+            var filePath = Path.Combine(_root, "manual.pdf");
+            File.WriteAllText(filePath, "dummy");
+            vm.ImportFilePath = filePath;
+            vm.Version = "  ";
+            await vm.ImportCommand.ExecuteAsync(null);
+            Assert.Contains("版本不能为空", vm.StatusMessage);
+            Assert.Empty(ingestor.Requests);
+        });
+    }
+
+    [Fact]
+    public void UiWindows_ConstructAndImageConverterHandlesPresentAndMissingFiles()
+    {
+        RunOnSta(() =>
+        {
+            var imageDir = Path.Combine(_knowledgeDir, "images", "doc1", "page_001");
+            Directory.CreateDirectory(imageDir);
+            File.WriteAllBytes(Path.Combine(imageDir, "img_001.png"), TestFixtures.CreatePng(120, 90));
+
+            var converter = new KnowledgeQaImageConverter();
+            Assert.NotNull(converter.Convert("images/doc1/page_001/img_001.png", typeof(object), null, System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Null(converter.Convert("images/doc1/page_001/missing.png", typeof(object), null, System.Globalization.CultureInfo.InvariantCulture));
+            Assert.Null(converter.Convert(null, typeof(object), null, System.Globalization.CultureInfo.InvariantCulture));
+
+            var agent = new FakeMainAgentService();
+            var store = new ConversationStore();
+            var dialog = new FakeDialogService();
+            var mainViewModel = CreateMainViewModel(agent, store, dialog);
+            var mainWindow = new MainWindow(mainViewModel, dialog);
+            Assert.NotNull(mainWindow.Content);
+
+            var library = new FakeKnowledgeQaLibrary();
+            var ingestor = new FakeKnowledgeQaIngestor();
+            var engine = new KnowledgeQaEngine();
+            var libraryViewModel = new KnowledgeLibraryViewModel(library, ingestor, dialog, engine, NullLogger<KnowledgeLibraryViewModel>.Instance);
+            libraryViewModel.Load();
+            var libraryWindow = new KnowledgeLibraryWindow { DataContext = libraryViewModel };
+            Assert.NotNull(libraryWindow.Content);
+
+            var settingsViewModel = new SettingsViewModel(
+                new NullSettingsStore(),
+                new FakeCredentialStore(),
+                new FakeEmptyToolRegistry(),
+                agent,
+                new FakeModelCatalogService(),
+                library,
+                dialog);
+            var settingsWindow = new SettingsWindow { DataContext = settingsViewModel };
+            Assert.NotNull(settingsWindow.Content);
+        });
+    }
+
+    private sealed class NullSettingsStore : ISettingsStore
+    {
+        public string SettingsFilePath => Path.Combine(AppDataPaths.Root, "settings.json");
+        public AppSettings Load() => new();
+        public void Save(AppSettings settings) { }
+    }
+
+    private sealed class FakeCredentialStore : ICredentialStore
+    {
+        public bool HasApiKey(string providerId) => false;
+        public string? GetApiKey(string providerId) => null;
+        public void SetApiKey(string providerId, string apiKey) { }
+        public void ClearApiKey(string providerId) { }
+        public void MigrateLegacyApiKey(string providerId) { }
+    }
+
+    private sealed class FakeModelCatalogService : IModelCatalogService
+    {
+        public Task<IReadOnlyList<ModelCatalogEntry>> ListModelsAsync(string apiKey, string baseUrl, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyList<ModelCatalogEntry>>(Array.Empty<ModelCatalogEntry>());
+    }
+}

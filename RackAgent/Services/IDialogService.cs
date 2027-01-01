@@ -6,6 +6,8 @@ public interface IDialogService
 {
     Task<bool> ShowSettingsAsync();
 
+    Task ShowKnowledgeLibraryAsync();
+
     Task<bool> ConfirmToolCallAsync(string toolName, string argumentsSummary);
 
     void ShowError(string title, string message);
