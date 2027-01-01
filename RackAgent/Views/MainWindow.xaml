@@ -502,7 +502,8 @@
                                                     </Style>
                                                 </TextBlock.Style>
                                             </TextBlock>
-                                            <views:MarkdownView Markdown="{Binding Text, Mode=OneWay}">
+                                            <views:MarkdownView Markdown="{Binding Text, Mode=OneWay}"
+                                                                Sources="{Binding Sources, Mode=OneWay}">
                                                 <views:MarkdownView.Style>
                                                     <Style TargetType="views:MarkdownView">
                                                         <Setter Property="Visibility" Value="Collapsed" />

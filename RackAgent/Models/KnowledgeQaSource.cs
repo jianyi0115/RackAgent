@@ -2,6 +2,17 @@ using System.Text.Json.Serialization;
 
 namespace RackAgent.Models;
 
+public sealed class KnowledgeQaSourceImage
+{
+    public string ImageId { get; set; } = string.Empty;
+
+    public string Path { get; set; } = string.Empty;
+
+    public string? Caption { get; set; }
+
+    public int? PageNo { get; set; }
+}
+
 /// <summary>可持久化的知识库来源快照（只存元数据，不存父块全文）。</summary>
 public sealed class KnowledgeQaSource
 {
@@ -25,19 +36,19 @@ public sealed class KnowledgeQaSource
 
     public int LocatorEnd { get; set; }
 
-    public List<string> ImagePaths { get; set; } = new();
+    public List<KnowledgeQaSourceImage> Images { get; set; } = new();
 
     [JsonIgnore]
-    public bool HasImages => ImagePaths.Count > 0;
+    public bool HasImages => Images.Count > 0;
 
     [JsonIgnore]
-    public IReadOnlyList<string> ThumbnailPaths => ImagePaths.Take(4).ToList();
+    public IReadOnlyList<string> ThumbnailPaths => Images.Select(image => image.Path).Take(4).ToList();
 
     [JsonIgnore]
-    public string ScreenshotHeader => $"截图 ({ImagePaths.Count})";
+    public string ScreenshotHeader => $"截图 ({Images.Count})";
 
     [JsonIgnore]
-    public string MoreImagesText => ImagePaths.Count > 4 ? $"另有 {ImagePaths.Count - 4} 张图片" : string.Empty;
+    public string MoreImagesText => Images.Count > 4 ? $"另有 {Images.Count - 4} 张图片" : string.Empty;
 
     [JsonIgnore]
     public string TitleWithVersion => string.IsNullOrWhiteSpace(DocVersion) ? DocTitle : $"{DocTitle} v{DocVersion}";

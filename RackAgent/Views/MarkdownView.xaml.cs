@@ -1,6 +1,8 @@
+using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using RackAgent.Models;
 using RackAgent.Rendering;
 
 namespace RackAgent.Views;
@@ -12,7 +14,14 @@ public partial class MarkdownView : UserControl
             nameof(Markdown),
             typeof(string),
             typeof(MarkdownView),
-            new PropertyMetadata(string.Empty, OnMarkdownChanged));
+            new PropertyMetadata(string.Empty, OnContentChanged));
+
+    public static readonly DependencyProperty SourcesProperty =
+        DependencyProperty.Register(
+            nameof(Sources),
+            typeof(IEnumerable<KnowledgeQaSource>),
+            typeof(MarkdownView),
+            new PropertyMetadata(null, OnContentChanged));
 
     private readonly DispatcherTimer _timer;
 
@@ -38,7 +47,13 @@ public partial class MarkdownView : UserControl
         set => SetValue(MarkdownProperty, value);
     }
 
-    private static void OnMarkdownChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    public IEnumerable<KnowledgeQaSource>? Sources
+    {
+        get => (IEnumerable<KnowledgeQaSource>?)GetValue(SourcesProperty);
+        set => SetValue(SourcesProperty, value);
+    }
+
+    private static void OnContentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is MarkdownView view)
         {
@@ -55,6 +70,7 @@ public partial class MarkdownView : UserControl
 
     private void RenderNow()
     {
-        Viewer.Document = MarkdownFlowDocumentRenderer.Render(Markdown ?? string.Empty);
+        var resolver = new KnowledgeQaImageResolver(Sources);
+        Viewer.Document = MarkdownFlowDocumentRenderer.Render(Markdown ?? string.Empty, resolver.Resolve);
     }
 }

@@ -2,10 +2,13 @@ using System.Collections.ObjectModel;
 using System.IO;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Windows.Controls;
+using System.Windows.Documents;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
 using RackAgent.KnowledgeQa;
 using RackAgent.Models;
+using RackAgent.Rendering;
 using RackAgent.Services;
 using RackAgent.ViewModels;
 using RackAgent.Views;
@@ -201,7 +204,16 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
                                 LocatorKind = "page",
                                 LocatorStart = 18,
                                 LocatorEnd = 20,
-                                ImagePaths = { "images/doc1/page_018/img_001.png" },
+                                Images =
+                                {
+                                    new KnowledgeQaSourceImage
+                                    {
+                                        ImageId = "img_doc1_001",
+                                        Path = "images/doc1/page_018/img_001.png",
+                                        Caption = "零点校准界面",
+                                        PageNo = 18,
+                                    },
+                                },
                             },
                         }));
                     return Task.CompletedTask;
@@ -230,7 +242,11 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
             Assert.Equal("doc1", persistedSource.DocId);
             Assert.Equal("n0002", persistedSource.NodeId);
             Assert.Equal("第一章 > 1.1 零点校准", persistedSource.SectionPath);
-            Assert.Equal(new[] { "images/doc1/page_018/img_001.png" }, persistedSource.ImagePaths);
+            var persistedImage = Assert.Single(persistedSource.Images);
+            Assert.Equal("img_doc1_001", persistedImage.ImageId);
+            Assert.Equal("images/doc1/page_018/img_001.png", persistedImage.Path);
+            Assert.Equal("零点校准界面", persistedImage.Caption);
+            Assert.Equal(18, persistedImage.PageNo);
             Assert.Equal(2, saved.Version);
             var conversationJson = File.ReadAllText(Path.Combine(_dataDir, "conversations", viewModel.CurrentConversationId! + ".json"));
             Assert.Contains("\"sources\"", conversationJson);
@@ -243,6 +259,7 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
             Assert.Equal("doc1", restoredSource.DocId);
             Assert.Equal("校准模块", restoredSource.ModuleName);
             Assert.Equal("page", restoredSource.LocatorKind);
+            Assert.Equal("img_doc1_001", Assert.Single(restoredSource.Images).ImageId);
 
             // 旧会话（无 Sources、Version=1）照常加载，没有来源区域
             var legacy = store.Create("旧会话");
@@ -464,6 +481,72 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
             await vm.ImportCommand.ExecuteAsync(null);
             Assert.Contains("版本不能为空", vm.StatusMessage);
             Assert.Empty(ingestor.Requests);
+        });
+    }
+
+    [Fact]
+    public void MarkdownRenderer_ResolvesOnlyWhitelistedKnowledgeImageIds_AndRendersInlineImage()
+    {
+        RunOnSta(() =>
+        {
+            var imageDir = Path.Combine(_knowledgeDir, "images", "doc1", "page_001");
+            Directory.CreateDirectory(imageDir);
+            File.WriteAllBytes(Path.Combine(imageDir, "img_001.png"), TestFixtures.CreatePng(120, 90));
+
+            var source = new KnowledgeQaSource
+            {
+                Rank = 1,
+                DocId = "doc1",
+                NodeId = "n0001",
+                DocTitle = "操作手册",
+                SectionPath = "第一章",
+                Images =
+                {
+                    new KnowledgeQaSourceImage
+                    {
+                        ImageId = "img_doc1_001",
+                        Path = "images/doc1/page_001/img_001.png",
+                        Caption = "零点校准界面",
+                        PageNo = 1,
+                    },
+                },
+            };
+            var resolver = new KnowledgeQaImageResolver(new[] { source });
+            var markdown = "操作说明见下图。\n\n![界面](knowledgeqa-image://img_doc1_001)\n\n[资料 1]";
+
+            var document = MarkdownFlowDocumentRenderer.Render(markdown, resolver.Resolve);
+            var paragraphs = document.Blocks.OfType<Paragraph>().ToList();
+            var containers = paragraphs.SelectMany(p => p.Inlines.OfType<InlineUIContainer>()).ToList();
+            var inlineImage = Assert.Single(containers);
+            var image = Assert.IsType<Image>(inlineImage.Child);
+            Assert.NotNull(image.Source);
+            Assert.Equal("零点校准界面", image.ToolTip);
+
+            // 伪造/未知 ID 与非 knowledgeqa-image 协议不加载真实图片
+            Assert.Null(resolver.Resolve("knowledgeqa-image://img_forged", null));
+            Assert.Null(resolver.Resolve("file:///C:/Windows/win.ini", null));
+            Assert.Null(resolver.Resolve("https://example.com/a.png", null));
+
+            var unknownDocument = MarkdownFlowDocumentRenderer.Render(
+                "文字 ![伪造](knowledgeqa-image://img_forged)",
+                resolver.Resolve);
+            Assert.Empty(unknownDocument.Blocks.OfType<Paragraph>()
+                .SelectMany(p => p.Inlines.OfType<InlineUIContainer>()));
+
+            // 正确 MarkdownView 绑定（Markdown + Sources）也会生成内嵌图片
+            var markdownView = new MarkdownView { Markdown = markdown, Sources = new[] { source } };
+            var renderNow = typeof(MarkdownView).GetMethod("RenderNow", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            renderNow.Invoke(markdownView, null);
+            var viewer = Assert.IsType<FlowDocumentScrollViewer>(markdownView.Content);
+            Assert.NotEmpty(viewer.Document.Blocks.OfType<Paragraph>()
+                .SelectMany(p => p.Inlines.OfType<InlineUIContainer>()));
+
+            // 原图丢失时显示占位而不是崩溃
+            File.Delete(Path.Combine(imageDir, "img_001.png"));
+            var missing = resolver.Resolve("knowledgeqa-image://img_doc1_001", "界面");
+            Assert.NotNull(missing);
+            Assert.Null(missing!.Source);
+            Assert.Equal("原图已不可用", missing.Placeholder);
         });
     }
 

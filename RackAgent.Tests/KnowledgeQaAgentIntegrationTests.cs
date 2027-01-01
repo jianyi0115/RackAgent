@@ -7,6 +7,7 @@ using RackAgent.KnowledgeQa;
 using RackAgent.KnowledgeQa.Ingestion;
 using RackAgent.KnowledgeQa.Prompts;
 using RackAgent.KnowledgeQa.Retrieval;
+using RackAgent.KnowledgeQa.Storage;
 using RackAgent.Models;
 using RackAgent.Services;
 using Xunit;
@@ -432,5 +433,116 @@ public sealed class KnowledgeQaAgentIntegrationTests
             .ToList();
         Assert.NotEmpty(newPrompts);
         Assert.All(newPrompts, prompt => Assert.DoesNotContain("最近相关追问", prompt));
+    }
+
+    [Fact]
+    public async Task QaImageReference_EvidenceCarriesImageIdAndCaption_ModelMarkdownReferenceMapsToSourceImage()
+    {
+        var root = TestPaths.CreateTempDirectory("agentimage");
+        var knowledgeDir = Path.Combine(root, "knowledge");
+        var dataDir = Path.Combine(root, "data");
+        Directory.CreateDirectory(knowledgeDir);
+        Directory.CreateDirectory(dataDir);
+        Environment.SetEnvironmentVariable(KnowledgeEnv, knowledgeDir);
+        Environment.SetEnvironmentVariable(DataEnv, dataDir);
+        try
+        {
+            var docxPath = Path.Combine(root, "manual.docx");
+            TestFixtures.CreateDocx(docxPath, TestFixtures.CreatePng(120, 90));
+            const string treeJson = """{"roots":[{"title":"全部","summary":"全部内容","locator":{"start":1,"end":6},"children":[]}]}""";
+            var captionClient = new FakeChatClient((_, _, _) => Task.FromResult("参数界面截图：显示 E102"));
+            var treeClient = new FakeChatClient((messages, _, _) =>
+            {
+                var user = messages.LastOrDefault()?.Text ?? string.Empty;
+                return Task.FromResult(user.Contains("生成层级目录树", StringComparison.Ordinal) ? treeJson : "answer");
+            });
+            var engine = new KnowledgeQaEngine(
+                new KnowledgeQaEngineOptions { CaptionModelLabel = "local-vlm/qwen-vl" },
+                treeClient)
+            {
+                CaptionClient = captionClient,
+            };
+            var info = await new KnowledgeQaIngestor(engine).ImportAsync(
+                new KnowledgeQaImportRequest(docxPath, "图文手册", "校准模块", "manual", "1.0"),
+                null);
+            var image = Assert.Single(new JsonKnowledgeQaRepository().GetImages(info.DocId)!.Images);
+            Assert.Equal("参数界面截图：显示 E102", image.Caption);
+
+            var hostClient = new FakeChatClient
+            {
+                ResponseHandler = (_, _, _) =>
+                    Task.FromResult("""{"drillDown":[],"answerNodes":["n0001"],"reason":"命中"}"""),
+                StreamingHandler = (_, _, _) =>
+                    Task.FromResult($"操作说明见下图。\n\n![参数界面](knowledgeqa-image://{image.ImageId})\n\n依据 [资料 1]。"),
+            };
+            var chatClientFactory = new FakeChatClientFactory(hostClient);
+            var runtimeFactory = new KnowledgeQaRuntimeFactory(engine, NullLoggerFactory.Instance);
+            var tool = AIFunctionFactory.Create((Func<string, string>)(input => input), "dummy_tool");
+            var agentFactory = new AgentFactory(
+                new IChatClientFactory[] { chatClientFactory },
+                new FakeToolRegistry(tool),
+                new FakeConfirmation(),
+                runtimeFactory,
+                NullLoggerFactory.Instance,
+                NullLogger<AgentFactory>.Instance);
+            var agentService = new AgentService(agentFactory, NullLogger<AgentService>.Instance);
+            var settings = new AppSettings
+            {
+                DefaultModel = new ModelReference { ProviderId = "p", ModelId = "m" },
+                Providers =
+                {
+                    new ModelProviderConfig
+                    {
+                        Id = "p",
+                        Name = "P",
+                        Kind = ProviderKinds.OpenAiCompatible,
+                        BaseUrl = "http://localhost/v1",
+                        Models = { new ModelConfig { Id = "m" } },
+                    },
+                },
+                SystemPrompt = "普通系统提示词",
+                Temperature = 0.5f,
+                MaxOutputTokens = 512,
+                KnowledgeQa = new KnowledgeQaOptions
+                {
+                    Enabled = true,
+                    StorageType = "json",
+                    TopKChapters = 3,
+                    MaxNavigationDepth = 3,
+                },
+            };
+            await agentService.ApplySettingsAsync(settings);
+            Assert.True(agentService.IsAgentReady);
+
+            var events = await SendAsync(agentService, "怎么校准？");
+
+            // 1) 参考资料中带文本 + 图片描述 + 图片 ID
+            var streamingRequest = Assert.Single(hostClient.StreamingRequests);
+            var injected = JoinMessageTexts(streamingRequest);
+            Assert.Contains("可引用图片", injected);
+            Assert.Contains($"图片ID: {image.ImageId}", injected);
+            Assert.Contains("参数界面截图：显示 E102", injected);
+            Assert.Contains("knowledgeqa-image://", injected);
+            Assert.Contains("【图：参数界面截图：显示 E102】", injected);
+            var instructions = hostClient.StreamingOptions.Last()!.Instructions ?? string.Empty;
+            Assert.Contains("knowledgeqa-image://<图片ID>", instructions);
+            Assert.Contains("只能引用本轮参考资料中列出的图片ID", instructions);
+
+            // 2) 流式回答里的 Markdown 图片引用 + 3) 来源事件带图片元数据供渲染解析
+            var answer = string.Concat(events.Where(e => e.Kind == AgentStreamEventKind.AssistantText).Select(e => e.Text));
+            Assert.Contains($"![参数界面](knowledgeqa-image://{image.ImageId})", answer);
+            var sourceEvent = Assert.Single(events, e => e.Kind == AgentStreamEventKind.QaSources);
+            var source = Assert.Single(sourceEvent.Sources!);
+            var sourceImage = Assert.Single(source.Images);
+            Assert.Equal(image.ImageId, sourceImage.ImageId);
+            Assert.Equal(image.StoragePath, sourceImage.Path);
+            Assert.Equal("参数界面截图：显示 E102", sourceImage.Caption);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(KnowledgeEnv, null);
+            Environment.SetEnvironmentVariable(DataEnv, null);
+            TestPaths.TryDelete(root);
+        }
     }
 }

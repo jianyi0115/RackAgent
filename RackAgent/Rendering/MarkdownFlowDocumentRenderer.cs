@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Text;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Navigation;
 using Markdig;
@@ -13,6 +15,9 @@ using WpfList = System.Windows.Documents.List;
 
 namespace RackAgent.Rendering;
 
+/// <summary>Markdown 图片解析结果。Source 为 null 时显示 Placeholder。</summary>
+public sealed record MarkdownImage(ImageSource? Source, string? ToolTip = null, string? OpenPath = null, string? Placeholder = null);
+
 public static class MarkdownFlowDocumentRenderer
 {
     private static readonly FontFamily BodyFont = new("Segoe UI");
@@ -23,13 +28,13 @@ public static class MarkdownFlowDocumentRenderer
     private static readonly Brush QuoteBorder = ToBrush("#CBD5E1");
     private static readonly Brush MutedForeground = ToBrush("#64748B");
 
-    public static FlowDocument Render(string markdown)
+    public static FlowDocument Render(string markdown, Func<string, string?, MarkdownImage?>? imageResolver = null)
     {
         try
         {
             var parsed = Markdown.Parse(markdown ?? string.Empty);
             var doc = CreateDocument();
-            RenderBlocks(parsed, doc.Blocks);
+            RenderBlocks(parsed, doc.Blocks, imageResolver);
             return doc;
         }
         catch
@@ -56,13 +61,13 @@ public static class MarkdownFlowDocumentRenderer
         };
     }
 
-    private static void RenderBlocks(IEnumerable<MdBlock> blocks, BlockCollection target)
+    private static void RenderBlocks(IEnumerable<MdBlock> blocks, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         foreach (var block in blocks)
         {
             try
             {
-                RenderBlock(block, target);
+                RenderBlock(block, target, imageResolver);
             }
             catch
             {
@@ -70,24 +75,24 @@ public static class MarkdownFlowDocumentRenderer
         }
     }
 
-    private static void RenderBlock(MdBlock block, BlockCollection target)
+    private static void RenderBlock(MdBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         switch (block)
         {
             case ParagraphBlock paragraph:
-                RenderParagraph(paragraph, target);
+                RenderParagraph(paragraph, target, imageResolver);
                 break;
             case HeadingBlock heading:
-                RenderHeading(heading, target);
+                RenderHeading(heading, target, imageResolver);
                 break;
             case ListBlock list:
-                RenderList(list, target);
+                RenderList(list, target, imageResolver);
                 break;
             case CodeBlock code:
                 RenderCode(code, target);
                 break;
             case QuoteBlock quote:
-                RenderQuote(quote, target);
+                RenderQuote(quote, target, imageResolver);
                 break;
             case ThematicBreakBlock _:
                 RenderThematicBreak(target);
@@ -96,12 +101,12 @@ public static class MarkdownFlowDocumentRenderer
                 RenderHtml(html, target);
                 break;
             default:
-                RenderFallbackBlock(block, target);
+                RenderFallbackBlock(block, target, imageResolver);
                 break;
         }
     }
 
-    private static void RenderParagraph(ParagraphBlock block, BlockCollection target)
+    private static void RenderParagraph(ParagraphBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         var paragraph = new Paragraph
         {
@@ -110,7 +115,7 @@ public static class MarkdownFlowDocumentRenderer
 
         if (block.Inline is not null)
         {
-            RenderInlines(block.Inline, paragraph.Inlines);
+            RenderInlines(block.Inline, paragraph.Inlines, imageResolver);
         }
         else
         {
@@ -120,7 +125,7 @@ public static class MarkdownFlowDocumentRenderer
         target.Add(paragraph);
     }
 
-    private static void RenderHeading(HeadingBlock block, BlockCollection target)
+    private static void RenderHeading(HeadingBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         var size = block.Level switch
         {
@@ -140,7 +145,7 @@ public static class MarkdownFlowDocumentRenderer
 
         if (block.Inline is not null)
         {
-            RenderInlines(block.Inline, paragraph.Inlines);
+            RenderInlines(block.Inline, paragraph.Inlines, imageResolver);
         }
         else
         {
@@ -150,7 +155,7 @@ public static class MarkdownFlowDocumentRenderer
         target.Add(paragraph);
     }
 
-    private static void RenderList(ListBlock block, BlockCollection target)
+    private static void RenderList(ListBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         var list = new WpfList
         {
@@ -164,7 +169,7 @@ public static class MarkdownFlowDocumentRenderer
             if (child is ListItemBlock item)
             {
                 var listItem = new ListItem();
-                RenderBlocks(item, listItem.Blocks);
+                RenderBlocks(item, listItem.Blocks, imageResolver);
                 list.ListItems.Add(listItem);
             }
         }
@@ -186,7 +191,7 @@ public static class MarkdownFlowDocumentRenderer
         target.Add(paragraph);
     }
 
-    private static void RenderQuote(QuoteBlock block, BlockCollection target)
+    private static void RenderQuote(QuoteBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         var section = new Section
         {
@@ -196,7 +201,7 @@ public static class MarkdownFlowDocumentRenderer
             Margin = new Thickness(0, 4, 0, 8)
         };
 
-        RenderBlocks(block, section.Blocks);
+        RenderBlocks(block, section.Blocks, imageResolver);
         target.Add(section);
     }
 
@@ -226,11 +231,11 @@ public static class MarkdownFlowDocumentRenderer
         target.Add(paragraph);
     }
 
-    private static void RenderFallbackBlock(MdBlock block, BlockCollection target)
+    private static void RenderFallbackBlock(MdBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         if (block is ContainerBlock container)
         {
-            RenderBlocks(container, target);
+            RenderBlocks(container, target, imageResolver);
             return;
         }
 
@@ -243,7 +248,7 @@ public static class MarkdownFlowDocumentRenderer
 
             if (leaf.Inline is not null)
             {
-                RenderInlines(leaf.Inline, paragraph.Inlines);
+                RenderInlines(leaf.Inline, paragraph.Inlines, imageResolver);
             }
             else
             {
@@ -254,13 +259,13 @@ public static class MarkdownFlowDocumentRenderer
         }
     }
 
-    private static void RenderInlines(ContainerInline container, InlineCollection target)
+    private static void RenderInlines(ContainerInline container, InlineCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         foreach (var inline in container)
         {
             try
             {
-                RenderInline(inline, target);
+                RenderInline(inline, target, imageResolver);
             }
             catch
             {
@@ -268,7 +273,7 @@ public static class MarkdownFlowDocumentRenderer
         }
     }
 
-    private static void RenderInline(MdInline inline, InlineCollection target)
+    private static void RenderInline(MdInline inline, InlineCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         switch (inline)
         {
@@ -283,10 +288,10 @@ public static class MarkdownFlowDocumentRenderer
                 });
                 break;
             case EmphasisInline emphasis:
-                RenderEmphasis(emphasis, target);
+                RenderEmphasis(emphasis, target, imageResolver);
                 break;
             case LinkInline link:
-                RenderLink(link, target);
+                RenderLink(link, target, imageResolver);
                 break;
             case AutolinkInline autolink:
                 RenderAutolink(autolink, target);
@@ -302,7 +307,7 @@ public static class MarkdownFlowDocumentRenderer
                 break;
             case ContainerInline container:
                 var span = new Span();
-                RenderInlines(container, span.Inlines);
+                RenderInlines(container, span.Inlines, imageResolver);
                 target.Add(span);
                 break;
             default:
@@ -311,12 +316,12 @@ public static class MarkdownFlowDocumentRenderer
         }
     }
 
-    private static void RenderEmphasis(EmphasisInline emphasis, InlineCollection target)
+    private static void RenderEmphasis(EmphasisInline emphasis, InlineCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
         if (emphasis.DelimiterChar is not ('*' or '_'))
         {
             var plain = new Span();
-            RenderInlines(emphasis, plain.Inlines);
+            RenderInlines(emphasis, plain.Inlines, imageResolver);
             target.Add(plain);
             return;
         }
@@ -325,26 +330,57 @@ public static class MarkdownFlowDocumentRenderer
         {
             var bold = new Bold();
             var italic = new Italic();
-            RenderInlines(emphasis, italic.Inlines);
+            RenderInlines(emphasis, italic.Inlines, imageResolver);
             bold.Inlines.Add(italic);
             target.Add(bold);
         }
         else if (emphasis.DelimiterCount == 2)
         {
             var bold = new Bold();
-            RenderInlines(emphasis, bold.Inlines);
+            RenderInlines(emphasis, bold.Inlines, imageResolver);
             target.Add(bold);
         }
         else
         {
             var italic = new Italic();
-            RenderInlines(emphasis, italic.Inlines);
+            RenderInlines(emphasis, italic.Inlines, imageResolver);
             target.Add(italic);
         }
     }
 
-    private static void RenderLink(LinkInline link, InlineCollection target)
+    private static void RenderLink(LinkInline link, InlineCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
+        if (link.IsImage)
+        {
+            var altText = ExtractInlineText(link);
+            var resolved = imageResolver?.Invoke(link.Url ?? string.Empty, altText);
+            if (resolved is not null)
+            {
+                if (resolved.Source is not null)
+                {
+                    target.Add(new InlineUIContainer(CreateImageElement(resolved, altText))
+                    {
+                        BaselineAlignment = BaselineAlignment.Bottom,
+                    });
+                }
+                else
+                {
+                    target.Add(new Run(resolved.Placeholder ?? "原图已不可用")
+                    {
+                        Foreground = MutedForeground,
+                    });
+                }
+
+                return;
+            }
+
+            target.Add(new Run(string.IsNullOrWhiteSpace(altText) ? "[图片]" : $"[图片：{altText}]")
+            {
+                Foreground = MutedForeground,
+            });
+            return;
+        }
+
         var hyperlink = new Hyperlink();
 
         if (!string.IsNullOrWhiteSpace(link.Url)
@@ -354,14 +390,77 @@ public static class MarkdownFlowDocumentRenderer
         }
 
         hyperlink.RequestNavigate += OnRequestNavigate;
+        RenderInlines(link, hyperlink.Inlines, imageResolver);
+        target.Add(hyperlink);
+    }
 
-        if (link.IsImage)
+    private static Image CreateImageElement(MarkdownImage resolved, string altText)
+    {
+        var image = new Image
         {
-            hyperlink.Inlines.Add(new Run("[图片] "));
+            Source = resolved.Source,
+            MaxWidth = 520,
+            MaxHeight = 420,
+            Stretch = Stretch.Uniform,
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            Cursor = Cursors.Hand,
+            ToolTip = string.IsNullOrWhiteSpace(resolved.ToolTip) ? altText : resolved.ToolTip,
+            Margin = new Thickness(0, 4, 0, 4),
+        };
+
+        if (!string.IsNullOrWhiteSpace(resolved.OpenPath))
+        {
+            var openPath = resolved.OpenPath;
+            image.MouseLeftButtonUp += (_, e) =>
+            {
+                try
+                {
+                    Process.Start(new ProcessStartInfo(openPath) { UseShellExecute = true });
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    e.Handled = true;
+                }
+            };
         }
 
-        RenderInlines(link, hyperlink.Inlines);
-        target.Add(hyperlink);
+        return image;
+    }
+
+    private static string ExtractInlineText(ContainerInline container)
+    {
+        var builder = new StringBuilder();
+        AppendInlineText(container, builder);
+        return builder.ToString().Trim();
+    }
+
+    private static void AppendInlineText(ContainerInline container, StringBuilder builder)
+    {
+        foreach (var inline in container)
+        {
+            switch (inline)
+            {
+                case LiteralInline literal:
+                    builder.Append(literal.Content.ToString());
+                    break;
+                case CodeInline code:
+                    builder.Append(code.Content);
+                    break;
+                case HtmlEntityInline entity:
+                    builder.Append(entity.Transcoded.ToString());
+                    break;
+                case LineBreakInline:
+                    builder.Append(' ');
+                    break;
+                case ContainerInline child:
+                    AppendInlineText(child, builder);
+                    break;
+            }
+        }
     }
 
     private static void RenderAutolink(AutolinkInline autolink, InlineCollection target)

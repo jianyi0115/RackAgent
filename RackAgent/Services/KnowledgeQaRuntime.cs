@@ -11,10 +11,12 @@ namespace RackAgent.Services;
 /// <summary>每次 Agent 构建时创建，绑定同一个 IChatClient 与共享的 KnowledgeQaEngine。</summary>
 public sealed class KnowledgeQaRuntime
 {
+    private const string ImageSchemePrefix = "knowledgeqa-image://";
+
     private readonly KnowledgeQaEngine _engine;
     private readonly IKnowledgeQaRetriever _retriever;
     private readonly ILogger<KnowledgeQaRuntime> _logger;
-    private readonly Dictionary<string, Dictionary<string, string>> _imagePathCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Dictionary<string, ImageMetadata>> _imageMetadataCache = new(StringComparer.Ordinal);
     private IReadOnlyList<QaSource> _evidence = Array.Empty<QaSource>();
 
     public KnowledgeQaRuntime(
@@ -57,12 +59,14 @@ public sealed class KnowledgeQaRuntime
         {
             SourceName = $"{source.DocTitle} · {source.SectionPath}",
             SourceLink = $"knowledgeqa://{source.DocId}/{source.NodeId}",
-            Text = FormatInjectedText(source),
+            Text = FormatInjectedText(source, GetImageMetadataMap(source.DocId)),
             RawRepresentation = source,
         }).ToList();
     }
 
-    public static string FormatInjectedText(QaSource source)
+    public static string FormatInjectedText(
+        QaSource source,
+        IReadOnlyDictionary<string, ImageMetadata>? imageMetadata = null)
     {
         var builder = new StringBuilder();
         builder.Append("[资料 ").Append(source.Rank).Append("] 《").Append(source.DocTitle).Append('》');
@@ -83,6 +87,33 @@ public sealed class KnowledgeQaRuntime
         parts.Add(FormatLocator(source.LocatorKind, source.LocatorStart, source.LocatorEnd));
         builder.Append('｜').Append(string.Join("｜", parts));
         builder.Append('\n').Append(source.Text);
+
+        if (source.ImageIds.Count > 0 && imageMetadata is not null)
+        {
+            var imageLines = new List<string>();
+            foreach (var imageId in source.ImageIds)
+            {
+                if (!imageMetadata.TryGetValue(imageId, out var metadata))
+                {
+                    continue;
+                }
+
+                var locator = metadata.PageNo is int pageNo ? $"第 {pageNo} 页" : "段落定位";
+                var description = string.IsNullOrWhiteSpace(metadata.Caption)
+                    ? "未生成描述"
+                    : metadata.Caption!.Trim().ReplaceLineEndings(" ");
+                imageLines.Add($"- 图片ID: {imageId}｜定位: {locator}｜描述: {description}");
+            }
+
+            if (imageLines.Count > 0)
+            {
+                builder.Append("\n可引用图片（仅可使用以下图片ID，Markdown 语法：![图片描述](")
+                    .Append(ImageSchemePrefix)
+                    .Append("<图片ID>)）：\n");
+                builder.Append(string.Join('\n', imageLines));
+            }
+        }
+
         return builder.ToString();
     }
 
@@ -98,18 +129,26 @@ public sealed class KnowledgeQaRuntime
 
     public KnowledgeQaSource ToDisplaySource(QaSource source)
     {
-        var imagePaths = new List<string>();
+        var images = new List<KnowledgeQaSourceImage>();
         if (source.ImageIds.Count > 0)
         {
             try
             {
-                var map = GetImagePathMap(source.DocId);
+                var metadataMap = GetImageMetadataMap(source.DocId);
                 foreach (var id in source.ImageIds)
                 {
-                    if (map.TryGetValue(id, out var path))
+                    if (!metadataMap.TryGetValue(id, out var metadata))
                     {
-                        imagePaths.Add(path);
+                        continue;
                     }
+
+                    images.Add(new KnowledgeQaSourceImage
+                    {
+                        ImageId = metadata.ImageId,
+                        Path = metadata.StoragePath,
+                        Caption = metadata.Caption,
+                        PageNo = metadata.PageNo,
+                    });
                 }
             }
             catch (Exception ex)
@@ -130,7 +169,7 @@ public sealed class KnowledgeQaRuntime
             LocatorKind = source.LocatorKind,
             LocatorStart = source.LocatorStart,
             LocatorEnd = source.LocatorEnd,
-            ImagePaths = imagePaths,
+            Images = images,
         };
     }
 
@@ -149,24 +188,24 @@ public sealed class KnowledgeQaRuntime
         }
     }
 
-    private Dictionary<string, string> GetImagePathMap(string docId)
+    private Dictionary<string, ImageMetadata> GetImageMetadataMap(string docId)
     {
-        if (_imagePathCache.TryGetValue(docId, out var cached))
+        if (_imageMetadataCache.TryGetValue(docId, out var cached))
         {
             return cached;
         }
 
-        var map = new Dictionary<string, string>(StringComparer.Ordinal);
+        var map = new Dictionary<string, ImageMetadata>(StringComparer.Ordinal);
         var images = _engine.CreateReadRepository().GetImages(docId);
         if (images is not null)
         {
             foreach (var image in images.Images)
             {
-                map[image.ImageId] = image.StoragePath;
+                map[image.ImageId] = image;
             }
         }
 
-        _imagePathCache[docId] = map;
+        _imageMetadataCache[docId] = map;
         return map;
     }
 }
