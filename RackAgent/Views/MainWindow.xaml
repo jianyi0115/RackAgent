@@ -570,39 +570,17 @@
                                                 </TextBox.Style>
                                             </TextBox>
 
-                                            <!-- 助手流式输出阶段：轻量 TextBlock，避免高频文本更新与点击聚焦 TextBox 造成卡顿 -->
-                                            <TextBlock Text="{Binding Text}"
-                                                       TextWrapping="Wrap"
-                                                       FontSize="14"
-                                                       Foreground="#0F172A">
-                                                <TextBlock.Style>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                        <Style.Triggers>
-                                                            <MultiDataTrigger>
-                                                                <MultiDataTrigger.Conditions>
-                                                                    <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
-                                                                    <Condition Binding="{Binding IsStreaming}" Value="True" />
-                                                                </MultiDataTrigger.Conditions>
-                                                                <Setter Property="Visibility" Value="Visible" />
-                                                            </MultiDataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </TextBlock.Style>
-                                            </TextBlock>
+                                            <!-- 助手消息：流式输出和最终结果都使用 MarkdownView 渲染 -->
                                             <views:MarkdownView Markdown="{Binding Text, Mode=OneWay}"
-                                                                Sources="{Binding Sources, Mode=OneWay}">
+                                                                Sources="{Binding Sources, Mode=OneWay}"
+                                                                IsStreaming="{Binding IsStreaming, Mode=OneWay}">
                                                 <views:MarkdownView.Style>
                                                     <Style TargetType="views:MarkdownView">
                                                         <Setter Property="Visibility" Value="Collapsed" />
                                                         <Style.Triggers>
-                                                            <MultiDataTrigger>
-                                                                <MultiDataTrigger.Conditions>
-                                                                    <Condition Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}" />
-                                                                    <Condition Binding="{Binding IsStreaming}" Value="False" />
-                                                                </MultiDataTrigger.Conditions>
+                                                            <DataTrigger Binding="{Binding Kind}" Value="{x:Static vm:ChatMessageKind.Assistant}">
                                                                 <Setter Property="Visibility" Value="Visible" />
-                                                            </MultiDataTrigger>
+                                                            </DataTrigger>
                                                         </Style.Triggers>
                                                     </Style>
                                                 </views:MarkdownView.Style>

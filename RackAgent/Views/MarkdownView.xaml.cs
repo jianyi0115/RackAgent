@@ -25,7 +25,15 @@ public partial class MarkdownView : UserControl
             typeof(MarkdownView),
             new PropertyMetadata(null, OnContentChanged));
 
+    public static readonly DependencyProperty IsStreamingProperty =
+        DependencyProperty.Register(
+            nameof(IsStreaming),
+            typeof(bool),
+            typeof(MarkdownView),
+            new PropertyMetadata(false, OnStreamingChanged));
+
     private readonly DispatcherTimer _timer;
+    private bool _isDirty;
 
     public MarkdownView()
     {
@@ -43,6 +51,7 @@ public partial class MarkdownView : UserControl
         Loaded += (_, _) => RenderNow();
         Unloaded += (_, _) => _timer.Stop();
 
+        ApplyStreamingState();
         RenderNow();
     }
 
@@ -58,23 +67,76 @@ public partial class MarkdownView : UserControl
         set => SetValue(SourcesProperty, value);
     }
 
+    public bool IsStreaming
+    {
+        get => (bool)GetValue(IsStreamingProperty);
+        set => SetValue(IsStreamingProperty, value);
+    }
+
     private static void OnContentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        if (d is not MarkdownView view)
+        {
+            return;
+        }
+
+        view._isDirty = true;
+        if (!view.IsStreaming)
+        {
+            // 非流式（历史消息或输出完成）：立即渲染。
+            view._timer.Stop();
+            view.RenderNow();
+            return;
+        }
+
+        // 流式阶段节流刷新：定时器已在运行时不重置，保证持续输出时也会按固定间隔刷新，
+        // 不会因为 token 不断到来而一直等到输出结束才渲染。
+        if (!view._timer.IsEnabled)
+        {
+            view._timer.Start();
+        }
+    }
+
+    private static void OnStreamingChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         if (d is MarkdownView view)
         {
-            view._timer.Stop();
-            view._timer.Start();
+            view.ApplyStreamingState();
+
+            if (!view.IsStreaming)
+            {
+                view._timer.Stop();
+                // 输出完成时无条件重渲染一次：Sources 可能刚在流式结束前同步写入，
+                // 且集合引用未变时不会再次触发 Sources 的依赖属性变更回调。
+                view.RenderNow();
+            }
         }
+    }
+
+    private void ApplyStreamingState()
+    {
+        if (Viewer is null)
+        {
+            return;
+        }
+
+        // 流式期间禁止聚焦与文本选择，避免高频重渲染时点击回答区域触发选区/焦点问题。
+        Viewer.Focusable = !IsStreaming;
+        Viewer.IsSelectionEnabled = !IsStreaming;
     }
 
     private void OnTimerTick(object? sender, EventArgs e)
     {
         _timer.Stop();
-        RenderNow();
+        if (_isDirty)
+        {
+            RenderNow();
+        }
     }
 
     private void RenderNow()
     {
+        _isDirty = false;
         var resolver = new KnowledgeQaImageResolver(Sources);
         Viewer.Document = MarkdownFlowDocumentRenderer.Render(Markdown ?? string.Empty, resolver.Resolve);
     }
