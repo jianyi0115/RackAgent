@@ -1,6 +1,8 @@
 using System.IO;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
+using RackAgent.KnowledgeQa;
+using RackAgent.KnowledgeQa.Ingestion;
 using RackAgent.Models;
 using RackAgent.Services;
 using RackAgent.ViewModels;
@@ -158,6 +160,51 @@ public sealed class KnowledgeQaConfigTests : IDisposable
     }
 
     [Fact]
+    public async Task SettingsViewModel_Reindex_UsesSelectedStorageTypeEvenBeforeSave_AndCreatesSqliteDatabase()
+    {
+        var knowledgeDir = Path.Combine(_dataDir, "knowledge");
+        var previousKnowledgeDir = Environment.GetEnvironmentVariable("RackAGENT_KNOWLEDGE_DIR");
+        Environment.SetEnvironmentVariable("RackAGENT_KNOWLEDGE_DIR", knowledgeDir);
+        try
+        {
+            var store = new SettingsStore(BuildConfiguration(), new FakeCredentialStore());
+            var engine = new KnowledgeQaEngine();
+            var agentService = new FakeAgentService
+            {
+                ApplyHandler = settings => engine.Options = KnowledgeQaRuntimeFactory.Map(settings.KnowledgeQa),
+            };
+            var library = new KnowledgeQaLibrary(engine);
+            var viewModel = new SettingsViewModel(
+                store,
+                new FakeCredentialStore(),
+                new FakeToolSetRegistry(),
+                agentService,
+                new FakeModelCatalogService(),
+                library,
+                dialogService: null);
+            viewModel.Load();
+            Assert.Equal("json", viewModel.KnowledgeQaStorageType);
+            Assert.False(File.Exists(KnowledgeQaPaths.DatabaseFile));
+
+            // 只在下拉框切换为 sqlite，不点保存，直接点重建索引
+            viewModel.KnowledgeQaStorageType = "sqlite";
+            await viewModel.ReindexKnowledgeQaCommand.ExecuteAsync(null);
+
+            Assert.Equal("sqlite", store.Load().KnowledgeQa.StorageType);
+            Assert.Equal("sqlite", engine.Options.StorageType);
+            Assert.Equal(1, agentService.ApplyCount);
+            Assert.True(File.Exists(KnowledgeQaPaths.DatabaseFile));
+            Assert.Contains("sqlite", viewModel.KnowledgeQaStatusSummary);
+            Assert.DoesNotContain("JSON 模式", viewModel.StatusMessage);
+            Assert.Contains("完成", viewModel.StatusMessage);
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("RackAGENT_KNOWLEDGE_DIR", previousKnowledgeDir);
+        }
+    }
+
+    [Fact]
     public async Task SettingsViewModel_StorageTypeDropdown_SavesSelection()
     {
         var store = new SettingsStore(BuildConfiguration(), new FakeCredentialStore());
@@ -298,9 +345,12 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         public string? CurrentProviderId => "p";
         public string? CurrentModelId => "m";
         public event EventHandler? Changed { add { } remove { } }
+        public Action<AppSettings>? ApplyHandler { get; set; }
+
         public Task ApplySettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
         {
             ApplyCount++;
+            ApplyHandler?.Invoke(settings);
             return Task.CompletedTask;
         }
         public Task ResetSessionAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;

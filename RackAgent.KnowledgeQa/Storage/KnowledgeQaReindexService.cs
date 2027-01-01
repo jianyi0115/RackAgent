@@ -42,9 +42,9 @@ public sealed class KnowledgeQaReindexService
         switch (normalized)
         {
             case "json":
-                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Writing, 10, "正在移除派生索引…"));
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Writing, 10, "正在清理 SQLite/BM25 派生索引文件…"));
                 DeleteDatabaseFiles();
-                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Ready, 100, "已切换到 JSON 基础层。"));
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Ready, 100, "JSON 模式无需派生索引，已清理 SQLite/BM25 派生文件。"));
                 return;
             case "sqlite":
                 progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Writing, 10, "正在重建 SQLite 索引…"));

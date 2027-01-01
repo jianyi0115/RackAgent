@@ -398,6 +398,13 @@ public partial class SettingsViewModel : ObservableObject
         StatusMessage = "正在重建索引…";
         try
         {
+            var applyError = await ApplySelectedStorageTypeBeforeReindexAsync();
+            if (applyError is not null)
+            {
+                StatusMessage = applyError;
+                return;
+            }
+
             var progress = new Progress<KnowledgeQaIngestProgress>(p => StatusMessage = p.Message);
             await _knowledgeQaLibrary.ReindexAsync(progress, CancellationToken.None);
             StatusMessage = "索引重建完成。";
@@ -411,6 +418,41 @@ public partial class SettingsViewModel : ObservableObject
         {
             IsReindexing = false;
         }
+    }
+
+    /// <summary>
+    /// 在设置页修改“存储类型”后直接点击“重建索引”时，先校验并保存 KnowledgeQa 存储类型，
+    /// 再让 AgentService 应用设置以更新引擎选项，避免仍按旧存储类型（例如 json）重建。
+    /// </summary>
+    private async Task<string?> ApplySelectedStorageTypeBeforeReindexAsync()
+    {
+        var knowledgeQa = _knowledgeQa.Clone();
+        knowledgeQa.Enabled = _knowledgeQa.Enabled;
+        knowledgeQa.StorageType = KnowledgeQaStorageType;
+        knowledgeQa.Normalize();
+        var validationError = knowledgeQa.Validate();
+        if (validationError is not null)
+        {
+            return validationError;
+        }
+
+        KnowledgeQaStorageType = knowledgeQa.StorageType;
+        if (string.Equals(knowledgeQa.StorageType, _knowledgeQa.StorageType, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var settings = _settingsStore.Load();
+        settings.KnowledgeQa = knowledgeQa.Clone();
+        _settingsStore.Save(settings);
+        _knowledgeQa = knowledgeQa;
+        await _agentService.ApplySettingsAsync(settings);
+        if (!_agentService.IsAgentReady)
+        {
+            return _agentService.LastError ?? "应用存储类型失败，请检查配置。";
+        }
+
+        return null;
     }
 
     private void RefreshKnowledgeQaStatus()
