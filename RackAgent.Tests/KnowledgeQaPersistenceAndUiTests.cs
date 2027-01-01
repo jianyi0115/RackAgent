@@ -406,6 +406,38 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
     }
 
     [Fact]
+    public void KnowledgeLibraryViewModel_SelectingAnotherFile_UpdatesAutoTitleAndFileType()
+    {
+        var library = new FakeKnowledgeQaLibrary();
+        var ingestor = new FakeKnowledgeQaIngestor();
+        var dialog = new FakeDialogService();
+        var engine = new KnowledgeQaEngine();
+        var vm = new KnowledgeLibraryViewModel(library, ingestor, dialog, engine, NullLogger<KnowledgeLibraryViewModel>.Instance);
+        vm.Load();
+
+        var first = Path.Combine(_root, "手册第一版.pdf");
+        var second = Path.Combine(_root, "维护指南.docx");
+        vm.SelectImportFile(first);
+        Assert.Equal(first, vm.ImportFilePath);
+        Assert.Equal("手册第一版", vm.Title);
+        Assert.Equal("pdf", vm.DocType);
+
+        // 再次选择其他文件：标题与文件类型都应同步更新
+        vm.SelectImportFile(second);
+        Assert.Equal(second, vm.ImportFilePath);
+        Assert.Equal("维护指南", vm.Title);
+        Assert.Equal("docx", vm.DocType);
+
+        // 用户手动修改过的标题/类型不被下一次选择覆盖
+        vm.Title = "自定义标题";
+        vm.DocType = "manual";
+        var third = Path.Combine(_root, "其它.pdf");
+        vm.SelectImportFile(third);
+        Assert.Equal("自定义标题", vm.Title);
+        Assert.Equal("manual", vm.DocType);
+    }
+
+    [Fact]
     public void KnowledgeLibraryViewModel_ImportPreflightRequiresFileAndVersion()
     {
         RunWithInlineSyncContext(async () =>

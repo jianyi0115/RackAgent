@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using Microsoft.Win32;
 using RackAgent.ViewModels;
@@ -22,11 +21,7 @@ public partial class KnowledgeLibraryWindow : Window
         };
         if (dialog.ShowDialog(this) == true && DataContext is KnowledgeLibraryViewModel viewModel)
         {
-            viewModel.ImportFilePath = dialog.FileName;
-            if (string.IsNullOrWhiteSpace(viewModel.Title))
-            {
-                viewModel.Title = Path.GetFileNameWithoutExtension(dialog.FileName);
-            }
+            viewModel.SelectImportFile(dialog.FileName);
         }
     }
 

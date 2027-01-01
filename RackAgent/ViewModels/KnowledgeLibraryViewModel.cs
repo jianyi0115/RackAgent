@@ -59,6 +59,8 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
     private readonly ILogger<KnowledgeLibraryViewModel>? _logger;
     private IReadOnlyList<KnowledgeQaDocumentInfo> _allDocuments = Array.Empty<KnowledgeQaDocumentInfo>();
     private CancellationTokenSource? _importCts;
+    private string? _autoTitle;
+    private string? _autoDocType;
 
     public KnowledgeLibraryViewModel(
         IKnowledgeQaLibrary library,
@@ -120,6 +122,34 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
     {
         StatusMessage = string.Empty;
         RefreshDocuments();
+    }
+
+    /// <summary>
+    /// 选择文件后自动填充标题（默认文件名）与文件类型（扩展名）；
+    /// 再次选择其他文件时，若标题/文件类型仍是上一次自动填充的值则同步更新，不覆盖用户手动修改。
+    /// </summary>
+    public void SelectImportFile(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        ImportFilePath = path;
+        var defaultTitle = Path.GetFileNameWithoutExtension(path);
+        if (string.IsNullOrWhiteSpace(Title) || string.Equals(Title, _autoTitle, StringComparison.Ordinal))
+        {
+            Title = defaultTitle;
+            _autoTitle = defaultTitle;
+        }
+
+        var extension = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+        if (!string.IsNullOrEmpty(extension) &&
+            (string.IsNullOrWhiteSpace(DocType) || string.Equals(DocType, _autoDocType, StringComparison.OrdinalIgnoreCase)))
+        {
+            DocType = extension;
+            _autoDocType = extension;
+        }
     }
 
     partial void OnShowArchivedChanged(bool value) => ApplyFilter();
