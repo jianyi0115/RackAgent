@@ -82,6 +82,7 @@ public sealed class KnowledgeQaConfigTests : IDisposable
                 Enabled = true,
                 StorageType = "sqlite",
                 TopKChapters = 2,
+                EnableImageCaption = true,
                 CaptionModel = new ModelReference { ProviderId = "p", ModelId = "m" },
                 RetrievalModel = new ModelReference { ProviderId = "nav", ModelId = "fast" },
                 RetrievalModelEnableThinking = true,
@@ -92,6 +93,7 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         clone.EnableThinking = false;
         clone.KnowledgeQa.Enabled = false;
         clone.KnowledgeQa.TopKChapters = 5;
+        clone.KnowledgeQa.EnableImageCaption = false;
         clone.KnowledgeQa.CaptionModel!.ModelId = "other";
         clone.KnowledgeQa.RetrievalModel!.ModelId = "other-nav";
         clone.KnowledgeQa.RetrievalModelEnableThinking = false;
@@ -99,6 +101,7 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         Assert.True(original.EnableThinking);
         Assert.True(original.KnowledgeQa.Enabled);
         Assert.Equal(2, original.KnowledgeQa.TopKChapters);
+        Assert.True(original.KnowledgeQa.EnableImageCaption);
         Assert.Equal("m", original.KnowledgeQa.CaptionModel!.ModelId);
         Assert.Equal("fast", original.KnowledgeQa.RetrievalModel!.ModelId);
         Assert.True(original.KnowledgeQa.RetrievalModelEnableThinking);
@@ -321,6 +324,78 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         Assert.True(closed);
         var defaulted = store.Load();
         Assert.Null(defaulted.KnowledgeQa.RetrievalModel);
+    }
+
+    [Fact]
+    public async Task SettingsViewModel_AdvancedOptionsAndCaption_LoadSaveAndDefaultModel()
+    {
+        var store = new SettingsStore(BuildConfiguration(), new FakeCredentialStore());
+        store.Save(store.Load());
+        var agentService = new FakeAgentService();
+        var viewModel = new SettingsViewModel(
+            store,
+            new FakeCredentialStore(),
+            new FakeToolSetRegistry(),
+            agentService,
+            new FakeModelCatalogService());
+        viewModel.Load();
+
+        Assert.Equal(4, viewModel.KnowledgeQaTopKChapters);
+        Assert.Equal(2, viewModel.KnowledgeQaMaxCandidateDocs);
+        Assert.False(viewModel.ImageCaptionEnabled);
+
+        viewModel.KnowledgeQaTopKChapters = 2;
+        viewModel.KnowledgeQaMaxCandidateDocs = 5;
+        viewModel.KnowledgeQaMaxNavigationDepth = 6;
+        viewModel.KnowledgeQaMaxNodesPerLevel = 64;
+        viewModel.KnowledgeQaRecentTurns = 2;
+        viewModel.KnowledgeQaMinImageSide = 120;
+        viewModel.KnowledgeQaRenderPageImages = true;
+        viewModel.KnowledgeQaModuleFilter = " 校准模块 ";
+        viewModel.ImageCaptionEnabled = true;
+        viewModel.UseDefaultCaptionModel = false;
+        viewModel.SelectedCaptionProvider = viewModel.Providers[0];
+        viewModel.SelectedCaptionModel = viewModel.SelectedCaptionProvider!.Models[0];
+
+        bool? closed = null;
+        viewModel.RequestClose += result => closed = result;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+
+        Assert.True(closed);
+        var saved = store.Load();
+        Assert.Equal(2, saved.KnowledgeQa.TopKChapters);
+        Assert.Equal(5, saved.KnowledgeQa.MaxCandidateDocs);
+        Assert.Equal(6, saved.KnowledgeQa.MaxNavigationDepth);
+        Assert.Equal(64, saved.KnowledgeQa.MaxNodesPerLevel);
+        Assert.Equal(2, saved.KnowledgeQa.RecentTurns);
+        Assert.Equal(120, saved.KnowledgeQa.MinImageSide);
+        Assert.True(saved.KnowledgeQa.RenderPageImages);
+        Assert.Equal("校准模块", saved.KnowledgeQa.ModuleFilter);
+        Assert.True(saved.KnowledgeQa.EnableImageCaption);
+        Assert.Equal("p", saved.KnowledgeQa.CaptionModel!.ProviderId);
+        Assert.Equal("m", saved.KnowledgeQa.CaptionModel.ModelId);
+
+        // 开启图片描述并改用全局默认模型：CaptionModel 置空但保持启用
+        viewModel.Load();
+        Assert.True(viewModel.ImageCaptionEnabled);
+        Assert.False(viewModel.UseDefaultCaptionModel);
+        Assert.Equal("m", viewModel.SelectedCaptionModel!.ModelName);
+        viewModel.UseDefaultCaptionModel = true;
+        closed = null;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.True(closed);
+        var defaultCaption = store.Load();
+        Assert.True(defaultCaption.KnowledgeQa.EnableImageCaption);
+        Assert.Null(defaultCaption.KnowledgeQa.CaptionModel);
+
+        // 关闭图片描述开关
+        viewModel.ImageCaptionEnabled = false;
+        closed = null;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.True(closed);
+        var disabledCaption = store.Load();
+        Assert.False(disabledCaption.KnowledgeQa.EnableImageCaption);
+        Assert.Null(disabledCaption.KnowledgeQa.CaptionModel);
     }
 
     [Fact]

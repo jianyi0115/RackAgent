@@ -9,6 +9,8 @@
         ResizeMode="CanResize"
         Background="#F8FAFC">
     <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+
         <Style x:Key="FieldRackelStyle" TargetType="TextBlock">
             <Setter Property="FontSize" Value="13" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -484,6 +486,7 @@
                         <TextBlock Text="开启后所有对话按知识库证据回答；通用工具与通用系统提示词不生效。保存后重建 Agent，历史消息保留。"
                                    FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,16" />
 
+                        <StackPanel Visibility="{Binding KnowledgeQaEnabled, Converter={StaticResource BoolToVisibility}}">
                         <TextBlock Text="存储类型" Style="{StaticResource FieldRackelStyle}" />
                         <ComboBox ItemsSource="{Binding StorageTypeOptions}"
                                   DisplayMemberPath="Label"
@@ -510,7 +513,7 @@
                                     <TextBlock Grid.Column="1" Text="使用全局默认模型" Margin="10,0,0,0"
                                                VerticalAlignment="Center" FontSize="13" Foreground="#334155" />
                                 </Grid>
-                                <Grid IsEnabled="{Binding IsRetrievalModelSelectionEnabled}" Margin="0,0,0,10">
+                                <Grid Visibility="{Binding IsRetrievalModelSelectionEnabled, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
                                         <ColumnDefinition Width="16" />
@@ -548,6 +551,129 @@
                             </StackPanel>
                         </Border>
 
+                        <TextBlock Text="图片描述（Caption）" Style="{StaticResource FieldRackelStyle}" />
+                        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"
+                                CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ToggleButton Grid.Column="0"
+                                                  Style="{StaticResource SwitchToggleStyle}"
+                                                  IsChecked="{Binding ImageCaptionEnabled, Mode=TwoWay}"
+                                                  VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="生成图片描述" Margin="10,0,0,0"
+                                               VerticalAlignment="Center" FontSize="13" Foreground="#334155" />
+                                </Grid>
+                                <StackPanel Visibility="{Binding ImageCaptionEnabled, Converter={StaticResource BoolToVisibility}}">
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <ToggleButton Grid.Column="0"
+                                                      Style="{StaticResource SwitchToggleStyle}"
+                                                      IsChecked="{Binding UseDefaultCaptionModel, Mode=TwoWay}"
+                                                      VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="使用全局默认模型" Margin="10,0,0,0"
+                                                   VerticalAlignment="Center" FontSize="13" Foreground="#334155" />
+                                    </Grid>
+                                    <Grid Visibility="{Binding IsCaptionModelSelectionEnabled, Converter={StaticResource BoolToVisibility}}" Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="16" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="图片描述提供商" Style="{StaticResource CardRackelStyle}" />
+                                            <ComboBox Padding="6"
+                                                      ItemsSource="{Binding Providers}"
+                                                      SelectedItem="{Binding SelectedCaptionProvider, Mode=TwoWay}"
+                                                      DisplayMemberPath="Name" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="图片描述模型" Style="{StaticResource CardRackelStyle}" />
+                                            <ComboBox Padding="6"
+                                                      ItemsSource="{Binding SelectedCaptionProvider.Models}"
+                                                      SelectedItem="{Binding SelectedCaptionModel, Mode=TwoWay}"
+                                                      DisplayMemberPath="ModelName" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock Text="仅当所选模型支持图片输入时才会生成描述；调用失败只记录警告，不影响文档导入。已有文档需要重新导入后才会补生成图片描述。"
+                                               FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="检索与切块参数" Style="{StaticResource FieldRackelStyle}" />
+                        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"
+                                CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                            <StackPanel>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <StackPanel Grid.Row="0" Grid.Column="0">
+                                        <TextBlock Text="TopKChapters（1–5）" Style="{StaticResource CardRackelStyle}" />
+                                        <TextBox Text="{Binding KnowledgeQaTopKChapters, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource FieldInputStyle}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Row="0" Grid.Column="2">
+                                        <TextBlock Text="MaxCandidateDocs（1–5）" Style="{StaticResource CardRackelStyle}" />
+                                        <TextBox Text="{Binding KnowledgeQaMaxCandidateDocs, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource FieldInputStyle}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Row="1" Grid.Column="0">
+                                        <TextBlock Text="MaxNavigationDepth（1–6）" Style="{StaticResource CardRackelStyle}" />
+                                        <TextBox Text="{Binding KnowledgeQaMaxNavigationDepth, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource FieldInputStyle}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Row="1" Grid.Column="2">
+                                        <TextBlock Text="MaxNodesPerLevel（8–64）" Style="{StaticResource CardRackelStyle}" />
+                                        <TextBox Text="{Binding KnowledgeQaMaxNodesPerLevel, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource FieldInputStyle}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Row="2" Grid.Column="0">
+                                        <TextBlock Text="RecentTurns（0–2）" Style="{StaticResource CardRackelStyle}" />
+                                        <TextBox Text="{Binding KnowledgeQaRecentTurns, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource FieldInputStyle}" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Row="2" Grid.Column="2">
+                                        <TextBlock Text="MinImageSide（0–512 像素）" Style="{StaticResource CardRackelStyle}" />
+                                        <TextBox Text="{Binding KnowledgeQaMinImageSide, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource FieldInputStyle}" />
+                                    </StackPanel>
+                                </Grid>
+                                <Grid Margin="0,4,0,10">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+                                    <ToggleButton Grid.Column="0"
+                                                  Style="{StaticResource SwitchToggleStyle}"
+                                                  IsChecked="{Binding KnowledgeQaRenderPageImages, Mode=TwoWay}"
+                                                  VerticalAlignment="Center" />
+                                    <TextBlock Grid.Column="1" Text="RenderPageImages（逐页渲染页面图）" Margin="10,0,0,0"
+                                               VerticalAlignment="Center" FontSize="13" Foreground="#334155" />
+                                </Grid>
+                                <TextBlock Text="当前版本保留 RenderPageImages 配置项；开启后会记录警告并跳过页面渲染，不影响文本解析与内嵌图片。"
+                                           FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,10" />
+                                <TextBlock Text="ModuleFilter（模块名称过滤，留空表示全部模块）" Style="{StaticResource CardRackelStyle}" />
+                                <TextBox Text="{Binding KnowledgeQaModuleFilter, UpdateSourceTrigger=PropertyChanged}"
+                                         Style="{StaticResource FieldInputStyle}"
+                                         Margin="0" />
+                            </StackPanel>
+                        </Border>
+
                         <TextBlock Text="当前知识库状态" Style="{StaticResource FieldRackelStyle}" />
                         <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"
                                 CornerRadius="8" Padding="12" Margin="0,0,0,16">
@@ -572,8 +698,9 @@
                                     Command="{Binding ReindexKnowledgeQaCommand}" />
                         </StackPanel>
 
-                        <TextBlock Text="其余高级参数（TopKChapters、MaxCandidateDocs、MaxNavigationDepth、MaxNodesPerLevel、RecentTurns、MinImageSide、RenderPageImages、CaptionModel、ModuleFilter）可在 settings.json 中调整；保存时会保留这些值并校验。"
+                        <TextBlock Text="保存时会校验上述参数；图片描述仅在重新导入文档时生成。"
                                    FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
@@ -594,6 +721,7 @@
                                        VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold"
                                        Foreground="#0F172A" />
                         </Grid>
+                        <StackPanel Visibility="{Binding DebugEnabled, Converter={StaticResource BoolToVisibility}}">
                         <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1"
                                 CornerRadius="8" Padding="12" Margin="0,0,0,16">
                             <TextBlock Text="调试模式会把用户输入、模型请求/回复、系统提示词、知识库证据文本与工具调用结果保存在本进程内存中；仅用于本地开发排查，请勿在涉密环境开启，导出前请确认内容。"
@@ -616,6 +744,7 @@
 
                         <TextBlock Text="调试数据仅保存在本进程内存，不写入知识库、会话文件或设置；应用退出即清空。高级参数 CaptureReasoning 可在 settings.json 的 Debug 节调整。"
                                    FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,16,0,0" />
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

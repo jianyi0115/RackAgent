@@ -13,7 +13,7 @@ public static class KnowledgeQaPrompts
            ![图片描述](knowledgeqa-image://<图片ID>)
            例如：![零点校准界面](knowledgeqa-image://img_9f2c4b7a_001)
            只能引用本轮参考资料中列出的图片ID，不得编造图片ID、路径或 URL。
-           优先把图片放在正文中出现该图片ID标记或紧邻该标记的步骤文字附近；同一页/同一段有多张图片时，按标记顺序或页内顺序分别对应，不要全部堆在回答末尾。没有图片描述时不要猜测图片内容；无法判断图片对应哪一步时不要强行插入；没有相关图片时不要输出图片。
+           图片描述、页码和页内顺序以末尾“可引用图片”列表为准。优先把图片放在正文中出现该图片ID标记或紧邻该标记的步骤文字附近；同一页/同一段有多张图片时，按标记顺序或页内顺序分别对应，不要全部堆在回答末尾。同一图片ID在一轮回答中最多引用一次；没有图片描述时不要猜测图片内容；无法判断图片对应哪一步时不要强行插入；没有相关图片时不要输出图片。
         """;
 
     public const string NoEvidence =
@@ -37,7 +37,7 @@ public static class KnowledgeQaPrompts
         """;
 
     public const string CaptionPrompt =
-        "请客观描述这张图片中的界面元素、菜单、参数标签、错误码、图表坐标轴与示意内容。不要推测操作后果，不要补造看不清的文字。用中文简洁描述。";
+        "用中文一句话简要描述图片中的关键界面、操作对象、参数或错误码，不超过 40 字。不要使用“这张图片显示”“图中可以看到”等冗余开头，不要推测操作后果，不要补造看不清的文字。";
 
     public static string BuildNoEvidence(bool libraryEmpty) =>
         libraryEmpty ? NoEvidence + " " + EmptyLibraryHint : NoEvidence;

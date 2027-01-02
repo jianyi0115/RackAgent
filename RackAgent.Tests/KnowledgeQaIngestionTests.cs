@@ -164,8 +164,9 @@ public sealed class KnowledgeQaIngestionTests : IDisposable
         var parent = Assert.Single(result.Chunks.Chunks, chunk => chunk.ChunkKind == "parent");
 
         Assert.StartsWith("【第 1 页】", parent.Text);
-        Assert.Contains("【图片ID：img_doc_001｜本处第 1/2 张（按原文顺序）｜未生成描述】", parent.Text);
-        Assert.Contains("【图片ID：img_doc_002｜本处第 2/2 张（按原文顺序）｜未生成描述】", parent.Text);
+        Assert.Contains("【图片ID：img_doc_001｜本处第 1/2 张】", parent.Text);
+        Assert.Contains("【图片ID：img_doc_002｜本处第 2/2 张】", parent.Text);
+        Assert.DoesNotContain("未生成描述", parent.Text);
         Assert.True(parent.Text.IndexOf("img_doc_001", StringComparison.Ordinal) <
                     parent.Text.IndexOf("img_doc_002", StringComparison.Ordinal));
     }
@@ -291,12 +292,12 @@ public sealed class KnowledgeQaIngestionTests : IDisposable
         Assert.StartsWith($"images/{info.DocId}/word/", image.StoragePath);
         Assert.True(File.Exists(KnowledgeQaPaths.ToAbsolute(image.StoragePath)));
 
-        // caption 并入对应段落原文
+        // 正文只保留图片位置锚点；caption 保存在 images.json，由注入时的可引用图片列表统一提供
         var leaf = tree.Roots[1];
         var parentChunk = repository.GetParentChunk(info.DocId, leaf.NodeId)!;
         Assert.Contains("结束段落", parentChunk.Text);
-        Assert.Contains("【图：参数界面截图：显示零点校准参数 E102】", parentChunk.Text);
         Assert.Contains($"【图片ID：{image.ImageId}】", parentChunk.Text);
+        Assert.DoesNotContain("参数界面截图：显示零点校准参数 E102", parentChunk.Text);
         Assert.Equal(image.ImageId, Assert.Single(parentChunk.ImageIds));
 
         // 子块是父块连续子串

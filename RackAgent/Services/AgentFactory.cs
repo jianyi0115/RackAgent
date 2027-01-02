@@ -73,7 +73,12 @@ public sealed class AgentFactory : IAgentFactory
                 throw new InvalidOperationException(validation);
             }
 
-            var captionClient = await TryCreateCaptionClientAsync(settings, cancellationToken);
+            var captionClient = await TryCreateCaptionClientAsync(
+                settings,
+                rawChatClient,
+                provider,
+                model,
+                cancellationToken);
             var navigationChatClient = await CreateRetrievalChatClientAsync(
                 settings,
                 rawChatClient,
@@ -123,7 +128,13 @@ public sealed class AgentFactory : IAgentFactory
             return new AgentRuntime(qaAgent, qaSession, qaRuntime);
         }
 
-        _qaRuntimeFactory.ConfigureForNormalMode(effectiveClient, settings);
+        var normalCaptionClient = await TryCreateCaptionClientAsync(
+            settings,
+            rawChatClient,
+            provider,
+            model,
+            cancellationToken);
+        _qaRuntimeFactory.ConfigureForNormalMode(effectiveClient, settings, normalCaptionClient);
 
         var tools = new List<AITool>();
         foreach (var set in _toolRegistry.ToolSets)
@@ -150,12 +161,23 @@ public sealed class AgentFactory : IAgentFactory
         return new AgentRuntime(agent, session, null);
     }
 
-    private async Task<IChatClient?> TryCreateCaptionClientAsync(AppSettings settings, CancellationToken cancellationToken)
+    private async Task<IChatClient?> TryCreateCaptionClientAsync(
+        AppSettings settings,
+        IChatClient rawDefaultChatClient,
+        ModelProviderConfig defaultProvider,
+        ModelConfig defaultModel,
+        CancellationToken cancellationToken)
     {
+        if (!settings.KnowledgeQa.EnableImageCaption)
+        {
+            return null;
+        }
+
         var captionReference = settings.KnowledgeQa.CaptionModel;
         if (captionReference is null || captionReference.IsEmpty)
         {
-            return null;
+            // 图片描述开启但未指定专用模型时复用全局默认模型；不支持图片输入的模型会在 caption 阶段失败并跳过。
+            return new ThinkingChatClient(rawDefaultChatClient, defaultProvider, defaultModel, thinkingEnabled: false);
         }
 
         var provider = settings.Providers.FirstOrDefault(

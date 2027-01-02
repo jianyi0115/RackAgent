@@ -353,13 +353,12 @@ public sealed class Chunker
 
     private static string FormatImageMarker(ExtractedImage image, int index, int total)
     {
+        // 正文只放轻量位置锚点；caption、页码、页内顺序统一由注入时的“可引用图片”列表提供，
+        // 避免图片描述在正文和列表中重复出现（也避免重新生成 caption 后正文存储过期）。
         var orderSuffix = total > 1
-            ? $"｜本处第 {index + 1}/{total} 张（按原文顺序）"
+            ? $"｜本处第 {index + 1}/{total} 张"
             : string.Empty;
-        var caption = image.Metadata.Caption?.Trim();
-        return !string.IsNullOrWhiteSpace(caption)
-            ? $"【图：{caption}】【图片ID：{image.Metadata.ImageId}{orderSuffix}】"
-            : $"【图片ID：{image.Metadata.ImageId}{orderSuffix}｜未生成描述】";
+        return $"【图片ID：{image.Metadata.ImageId}{orderSuffix}】";
     }
 
     private static void AppendMarkerLine(StringBuilder builder, string marker)

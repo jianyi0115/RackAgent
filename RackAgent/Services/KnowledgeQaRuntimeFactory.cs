@@ -29,13 +29,13 @@ public sealed class KnowledgeQaRuntimeFactory
         _engine.Logger ??= _loggerFactory.CreateLogger("RackAgent.KnowledgeQa");
     }
 
-    public void ConfigureForNormalMode(IChatClient chatClient, AppSettings settings)
+    public void ConfigureForNormalMode(IChatClient chatClient, AppSettings settings, IChatClient? captionClient = null)
     {
         // 普通模式不做知识库初始化/校验，但把当前默认模型与配置交给知识库窗口的导入/重建使用
         ApplyOptions(settings.KnowledgeQa);
         _engine.ChatClient = chatClient;
         _engine.NavigationChatClient = null;
-        _engine.CaptionClient = null;
+        _engine.CaptionClient = captionClient;
     }
 
     public async Task<KnowledgeQaRuntime> CreateAsync(
@@ -91,9 +91,11 @@ public sealed class KnowledgeQaRuntimeFactory
             MinImageSide = clone.MinImageSide,
             RenderPageImages = clone.RenderPageImages,
             ModuleFilter = clone.ModuleFilter,
-            CaptionModelLabel = clone.CaptionModel is { IsEmpty: false }
-                ? $"{clone.CaptionModel.ProviderId}/{clone.CaptionModel.ModelId}"
-                : null,
+            CaptionModelLabel = !clone.EnableImageCaption
+                ? null
+                : clone.CaptionModel is { IsEmpty: false }
+                    ? $"{clone.CaptionModel.ProviderId}/{clone.CaptionModel.ModelId}"
+                    : "default",
         };
     }
 }

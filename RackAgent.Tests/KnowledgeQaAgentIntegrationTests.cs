@@ -495,6 +495,23 @@ public sealed class KnowledgeQaAgentIntegrationTests
     }
 
     [Fact]
+    public async Task QaImageCaption_EnabledWithoutDedicatedModel_UsesDefaultClient_AndToggleDisables()
+    {
+        using var harness = new Harness();
+        harness.Settings.KnowledgeQa.EnableImageCaption = true;
+        harness.Settings.KnowledgeQa.CaptionModel = null;
+
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        Assert.True(harness.AgentService.IsAgentReady);
+        Assert.NotNull(harness.Engine.CaptionClient);
+
+        harness.Settings.KnowledgeQa.EnableImageCaption = false;
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        Assert.True(harness.AgentService.IsAgentReady);
+        Assert.Null(harness.Engine.CaptionClient);
+    }
+
+    [Fact]
     public async Task QaImageReference_EvidenceCarriesImageIdAndCaption_ModelMarkdownReferenceMapsToSourceImage()
     {
         var root = TestPaths.CreateTempDirectory("agentimage");
@@ -582,12 +599,15 @@ public sealed class KnowledgeQaAgentIntegrationTests
             Assert.Contains($"图片ID: {image.ImageId}", injected);
             Assert.Contains("参数界面截图：显示 E102", injected);
             Assert.Contains("knowledgeqa-image://", injected);
-            Assert.Contains("【图：参数界面截图：显示 E102】", injected);
+            Assert.DoesNotContain("【图：参数界面截图：显示 E102】", injected);
             Assert.Contains($"【图片ID：{image.ImageId}】", injected);
+            Assert.Equal(injected.IndexOf("参数界面截图：显示 E102", StringComparison.Ordinal),
+                injected.LastIndexOf("参数界面截图：显示 E102", StringComparison.Ordinal));
             var instructions = hostClient.StreamingOptions.Last()!.Instructions ?? string.Empty;
             Assert.Contains("knowledgeqa-image://<图片ID>", instructions);
             Assert.Contains("只能引用本轮参考资料中列出的图片ID", instructions);
             Assert.Contains("正文中出现该图片ID标记", instructions);
+            Assert.Contains("同一图片ID在一轮回答中最多引用一次", instructions);
 
             // 2) 流式回答里的 Markdown 图片引用 + 3) 来源事件带图片元数据供渲染解析
             var answer = string.Concat(events.Where(e => e.Kind == AgentStreamEventKind.AssistantText).Select(e => e.Text));

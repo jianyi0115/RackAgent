@@ -163,6 +163,11 @@ public sealed class SettingsStore : ISettingsStore
         }
 
         settings.KnowledgeQa ??= new KnowledgeQaOptions();
+        if (settings.KnowledgeQa.CaptionModel is { IsEmpty: false })
+        {
+            // 兼容旧配置：以前以 CaptionModel 非空表示启用图片描述。
+            settings.KnowledgeQa.EnableImageCaption = true;
+        }
         settings.KnowledgeQa.Normalize();
         settings.Debug ??= new AgentDebugOptions();
         settings.Debug.Normalize();

@@ -25,6 +25,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly HashSet<string> _loadedProviderIds = new(StringComparer.OrdinalIgnoreCase);
     private KnowledgeQaOptions _knowledgeQa = new();
     private AgentDebugOptions _debug = new();
+    private ModelReference? _unresolvedCaptionReference;
 
     public SettingsViewModel(
         ISettingsStore settingsStore,
@@ -113,6 +114,46 @@ public partial class SettingsViewModel : ObservableObject
     public bool IsRetrievalModelSelectionEnabled => !UseDefaultRetrievalModel;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCaptionModelSelectionEnabled))]
+    private bool imageCaptionEnabled;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCaptionModelSelectionEnabled))]
+    private bool useDefaultCaptionModel = true;
+
+    [ObservableProperty]
+    private ProviderItemViewModel? selectedCaptionProvider;
+
+    [ObservableProperty]
+    private ModelItemViewModel? selectedCaptionModel;
+
+    public bool IsCaptionModelSelectionEnabled => ImageCaptionEnabled && !UseDefaultCaptionModel;
+
+    [ObservableProperty]
+    private int knowledgeQaTopKChapters = 3;
+
+    [ObservableProperty]
+    private int knowledgeQaMaxCandidateDocs = 3;
+
+    [ObservableProperty]
+    private int knowledgeQaMaxNavigationDepth = 4;
+
+    [ObservableProperty]
+    private int knowledgeQaMaxNodesPerLevel = 24;
+
+    [ObservableProperty]
+    private int knowledgeQaRecentTurns;
+
+    [ObservableProperty]
+    private int knowledgeQaMinImageSide = 80;
+
+    [ObservableProperty]
+    private bool knowledgeQaRenderPageImages;
+
+    [ObservableProperty]
+    private string knowledgeQaModuleFilter = string.Empty;
+
+    [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ReindexKnowledgeQaCommand))]
     private bool isReindexing;
 
@@ -137,6 +178,14 @@ public partial class SettingsViewModel : ObservableObject
         _knowledgeQa = settings.KnowledgeQa.Clone();
         KnowledgeQaEnabled = _knowledgeQa.Enabled;
         KnowledgeQaStorageType = _knowledgeQa.StorageType;
+        KnowledgeQaTopKChapters = _knowledgeQa.TopKChapters;
+        KnowledgeQaMaxCandidateDocs = _knowledgeQa.MaxCandidateDocs;
+        KnowledgeQaMaxNavigationDepth = _knowledgeQa.MaxNavigationDepth;
+        KnowledgeQaMaxNodesPerLevel = _knowledgeQa.MaxNodesPerLevel;
+        KnowledgeQaRecentTurns = _knowledgeQa.RecentTurns;
+        KnowledgeQaMinImageSide = _knowledgeQa.MinImageSide;
+        KnowledgeQaRenderPageImages = _knowledgeQa.RenderPageImages;
+        KnowledgeQaModuleFilter = _knowledgeQa.ModuleFilter ?? string.Empty;
         RefreshKnowledgeQaStatus();
 
         _loadedProviderIds.Clear();
@@ -180,6 +229,37 @@ public partial class SettingsViewModel : ObservableObject
             UseDefaultRetrievalModel = true;
             SelectedRetrievalProvider = null;
             SelectedRetrievalModel = null;
+        }
+
+        ImageCaptionEnabled = _knowledgeQa.EnableImageCaption ||
+                              _knowledgeQa.CaptionModel is { IsEmpty: false };
+        var captionReference = _knowledgeQa.CaptionModel;
+        var captionProvider = captionReference is null || captionReference.IsEmpty
+            ? null
+            : Providers.FirstOrDefault(
+                p => string.Equals(p.Id, captionReference.ProviderId, StringComparison.OrdinalIgnoreCase));
+        var captionModel = captionProvider?.Models.FirstOrDefault(
+            m => string.Equals(m.ModelName, captionReference!.ModelId, StringComparison.OrdinalIgnoreCase));
+        _unresolvedCaptionReference = null;
+        if (captionProvider is not null && captionModel is not null)
+        {
+            UseDefaultCaptionModel = false;
+            SelectedCaptionProvider = captionProvider;
+            SelectedCaptionModel = captionModel;
+        }
+        else if (captionReference is { IsEmpty: false })
+        {
+            // 手工配置的模型引用当前不在提供商列表中：保留原值，避免仅修改其他设置时被清空。
+            UseDefaultCaptionModel = false;
+            SelectedCaptionProvider = captionProvider;
+            SelectedCaptionModel = null;
+            _unresolvedCaptionReference = captionReference.Clone();
+        }
+        else
+        {
+            UseDefaultCaptionModel = true;
+            SelectedCaptionProvider = null;
+            SelectedCaptionModel = null;
         }
 
         ToolSets.Clear();
@@ -234,6 +314,54 @@ public partial class SettingsViewModel : ObservableObject
         }
     }
 
+    partial void OnUseDefaultCaptionModelChanged(bool value)
+    {
+        if (value || !ImageCaptionEnabled)
+        {
+            return;
+        }
+
+        if (SelectedCaptionProvider is null)
+        {
+            SelectedCaptionProvider = Providers.FirstOrDefault();
+        }
+        else if (SelectedCaptionModel is null || !SelectedCaptionProvider.Models.Contains(SelectedCaptionModel))
+        {
+            SelectedCaptionModel = SelectedCaptionProvider.Models.FirstOrDefault();
+        }
+    }
+
+    partial void OnSelectedCaptionProviderChanged(ProviderItemViewModel? value)
+    {
+        if (value is null)
+        {
+            SelectedCaptionModel = null;
+            return;
+        }
+
+        if (SelectedCaptionModel is null || !value.Models.Contains(SelectedCaptionModel))
+        {
+            SelectedCaptionModel = value.Models.FirstOrDefault();
+        }
+    }
+
+    partial void OnImageCaptionEnabledChanged(bool value)
+    {
+        if (value && !UseDefaultCaptionModel && SelectedCaptionProvider is null)
+        {
+            SelectedCaptionProvider = Providers.FirstOrDefault();
+            SelectedCaptionModel ??= SelectedCaptionProvider?.Models.FirstOrDefault();
+        }
+    }
+
+    partial void OnSelectedCaptionModelChanged(ModelItemViewModel? value)
+    {
+        if (value is not null)
+        {
+            _unresolvedCaptionReference = null;
+        }
+    }
+
     [RelayCommand]
     private void AddProvider()
     {
@@ -263,6 +391,11 @@ public partial class SettingsViewModel : ObservableObject
         if (ReferenceEquals(SelectedRetrievalProvider, provider))
         {
             SelectedRetrievalProvider = null;
+        }
+
+        if (ReferenceEquals(SelectedCaptionProvider, provider))
+        {
+            SelectedCaptionProvider = null;
         }
 
         Providers.Remove(provider);
@@ -431,6 +564,31 @@ public partial class SettingsViewModel : ObservableObject
             }
         }
 
+        ModelReference? captionReferenceToSave = null;
+        if (ImageCaptionEnabled && !UseDefaultCaptionModel)
+        {
+            if (SelectedCaptionProvider is null || SelectedCaptionModel is null ||
+                string.IsNullOrWhiteSpace(SelectedCaptionModel.ModelName) ||
+                !SelectedCaptionProvider.Models.Contains(SelectedCaptionModel))
+            {
+                if (_unresolvedCaptionReference is null)
+                {
+                    StatusMessage = "请选择图片描述模型，或勾选“使用全局默认模型”。";
+                    return;
+                }
+
+                captionReferenceToSave = _unresolvedCaptionReference.Clone();
+            }
+            else
+            {
+                captionReferenceToSave = new ModelReference
+                {
+                    ProviderId = SelectedCaptionProvider.Id,
+                    ModelId = SelectedCaptionModel.ModelName.Trim(),
+                };
+            }
+        }
+
         var knowledgeQa = _knowledgeQa.Clone();
         knowledgeQa.Enabled = KnowledgeQaEnabled;
         knowledgeQa.StorageType = KnowledgeQaStorageType;
@@ -442,6 +600,18 @@ public partial class SettingsViewModel : ObservableObject
                 ModelId = SelectedRetrievalModel!.ModelName.Trim(),
             };
         knowledgeQa.RetrievalModelEnableThinking = RetrievalModelEnableThinking;
+        knowledgeQa.EnableImageCaption = ImageCaptionEnabled;
+        knowledgeQa.CaptionModel = captionReferenceToSave;
+        knowledgeQa.TopKChapters = KnowledgeQaTopKChapters;
+        knowledgeQa.MaxCandidateDocs = KnowledgeQaMaxCandidateDocs;
+        knowledgeQa.MaxNavigationDepth = KnowledgeQaMaxNavigationDepth;
+        knowledgeQa.MaxNodesPerLevel = KnowledgeQaMaxNodesPerLevel;
+        knowledgeQa.RecentTurns = KnowledgeQaRecentTurns;
+        knowledgeQa.MinImageSide = KnowledgeQaMinImageSide;
+        knowledgeQa.RenderPageImages = KnowledgeQaRenderPageImages;
+        knowledgeQa.ModuleFilter = string.IsNullOrWhiteSpace(KnowledgeQaModuleFilter)
+            ? null
+            : KnowledgeQaModuleFilter.Trim();
         knowledgeQa.Normalize();
         var knowledgeQaError = knowledgeQa.Validate();
         if (knowledgeQaError is not null)
@@ -478,6 +648,7 @@ public partial class SettingsViewModel : ObservableObject
         _knowledgeQa = knowledgeQa;
         _debug = debug.Clone();
         KnowledgeQaStorageType = knowledgeQa.StorageType;
+        KnowledgeQaModuleFilter = knowledgeQa.ModuleFilter ?? string.Empty;
 
         foreach (var item in ToolSets)
         {

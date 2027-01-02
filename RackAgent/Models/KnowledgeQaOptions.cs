@@ -25,6 +25,9 @@ public sealed class KnowledgeQaOptions
 
     public bool RenderPageImages { get; set; } = false;
 
+    /// <summary>是否在导入文档时生成图片描述；开启且 CaptionModel 为空时使用全局默认模型。</summary>
+    public bool EnableImageCaption { get; set; } = false;
+
     public ModelReference? CaptionModel { get; set; }
 
     /// <summary>知识库读取/导航模型；为 null 时使用全局默认模型。</summary>
@@ -99,6 +102,7 @@ public sealed class KnowledgeQaOptions
         RecentTurns = RecentTurns,
         MinImageSide = MinImageSide,
         RenderPageImages = RenderPageImages,
+        EnableImageCaption = EnableImageCaption,
         CaptionModel = CaptionModel?.Clone(),
         RetrievalModel = RetrievalModel?.Clone(),
         RetrievalModelEnableThinking = RetrievalModelEnableThinking,
