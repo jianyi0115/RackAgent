@@ -967,6 +967,8 @@ public sealed class KnowledgeQaAgentIntegrationTests
         Assert.Contains("普通模式系统提示词", options.Instructions ?? string.Empty);
         Assert.Contains("knowledge_query", options.Instructions ?? string.Empty);
         Assert.Contains("知识库工具使用提示", options.Instructions ?? string.Empty);
+        Assert.Contains("knowledgeqa-image://", options.Instructions ?? string.Empty);
+        Assert.Contains("不要等用户明确要求", options.Instructions ?? string.Empty);
 
         var sourceEvents = events.Where(e => e.Kind == AgentStreamEventKind.QaSources).ToList();
         Assert.Equal(2, sourceEvents.Count);

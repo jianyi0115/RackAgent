@@ -56,6 +56,10 @@ public static class KnowledgeQaPrompts
         2. knowledge_query 返回的资料带有 [资料 n] 编号；使用其中的事实时，请在结论后标注对应编号，例如 [1]。
         3. 若 knowledge_query 未检索到相关依据，不要编造参数、步骤或错误码；可以改写查询重试（在调用次数上限内）或明确说明知识库中没有足够依据。
         4. 可以使用其他已配置的通用工具，但引用知识库资料时只使用 knowledge_query 返回的编号。
+        5. knowledge_query 返回的参考资料中可能包含【图片ID：...】位置标记和“可引用图片”列表（图片ID、定位、页内顺序、图片描述）。当图片与当前步骤/说明直接相关时，必须主动使用 Markdown 图片语法引用它，不要等用户明确要求：
+           ![图片描述](knowledgeqa-image://<图片ID>)
+           例如：![零点校准界面](knowledgeqa-image://img_9f2c4b7a_001)
+           只能引用本轮 knowledge_query 返回的图片ID，不得编造图片ID、路径或 URL；优先放在正文中对应该图片ID标记或紧邻步骤的文字附近，不要全部堆在回答末尾；同一图片ID在一轮回答中最多引用一次；没有相关图片或无法判断对应关系时不要输出图片，也不要猜测图片内容。
         """;
 
     public const string ToolResultMarker = "【知识库查询结果】";
