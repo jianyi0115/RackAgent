@@ -132,9 +132,19 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (!File.Exists(path))
+        {
+            _dialogService.ShowError("无法打开图片", "原图已被删除或移动。");
+            return;
+        }
+
         try
         {
-            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            var window = new ImageViewerWindow(path)
+            {
+                Owner = this,
+            };
+            window.Show();
         }
         catch (Exception ex)
         {

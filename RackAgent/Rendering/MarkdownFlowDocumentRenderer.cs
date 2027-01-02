@@ -17,12 +17,7 @@ using WpfList = System.Windows.Documents.List;
 namespace RackAgent.Rendering;
 
 /// <summary>Markdown 图片解析结果。Source 为 null 时显示 Placeholder。</summary>
-public sealed record MarkdownImage(
-    ImageSource? Source,
-    string? ToolTip = null,
-    string? OpenPath = null,
-    string? Placeholder = null,
-    Action<string>? OpenAction = null);
+public sealed record MarkdownImage(ImageSource? Source, string? ToolTip = null, string? OpenPath = null, string? Placeholder = null);
 
 public static class MarkdownFlowDocumentRenderer
 {
@@ -567,31 +562,10 @@ public static class MarkdownFlowDocumentRenderer
             Margin = new Thickness(0, 4, 0, 4),
         };
 
-        if (!string.IsNullOrWhiteSpace(resolved.OpenPath) || resolved.OpenAction is not null)
+        if (!string.IsNullOrWhiteSpace(resolved.OpenPath))
         {
-            var openPath = resolved.OpenPath ?? string.Empty;
-            var openAction = resolved.OpenAction;
-            image.MouseLeftButtonUp += (_, e) =>
-            {
-                try
-                {
-                    if (openAction is not null)
-                    {
-                        openAction(openPath);
-                    }
-                    else
-                    {
-                        Process.Start(new ProcessStartInfo(openPath) { UseShellExecute = true });
-                    }
-                }
-                catch
-                {
-                }
-                finally
-                {
-                    e.Handled = true;
-                }
-            };
+            // 图片点击由 MarkdownView 统一处理，避免 FlowDocumentScrollViewer 的选择逻辑吞掉事件。
+            image.Tag = resolved.OpenPath;
         }
 
         return image;

@@ -49,6 +49,12 @@ public partial class MarkdownView : UserControl
         // FlowDocumentScrollViewer 会吞掉滚轮事件，导致鼠标停在回答区域时外层消息列表无法滚动。
         PreviewMouseWheel += OnPreviewMouseWheel;
 
+        // 在 Preview 阶段处理图片点击，避免 FlowDocumentScrollViewer 的文本选择逻辑拦截图片点击。
+        AddHandler(
+            Mouse.PreviewMouseDownEvent,
+            new MouseButtonEventHandler(OnPreviewMouseDown),
+            handledEventsToo: true);
+
         Loaded += (_, _) => RenderNow();
         Unloaded += (_, _) => _timer.Stop();
 
@@ -138,13 +144,32 @@ public partial class MarkdownView : UserControl
     private void RenderNow()
     {
         _isDirty = false;
-        var resolver = new KnowledgeQaImageResolver(Sources, OpenImage);
+        var resolver = new KnowledgeQaImageResolver(Sources);
         Viewer.Document = MarkdownFlowDocumentRenderer.Render(Markdown ?? string.Empty, resolver.Resolve);
+    }
+
+    private void OnPreviewMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left)
+        {
+            return;
+        }
+
+        var hit = VisualTreeHelper.HitTest(Viewer, e.GetPosition(Viewer))?.VisualHit;
+        var image = FindAncestorImage(hit) ?? FindAncestorImage(e.OriginalSource as DependencyObject);
+        if (image?.Tag is not string path || string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        e.Handled = true;
+        OpenImage(path);
     }
 
     private void OpenImage(string path)
     {
-        if (Window.GetWindow(this) is MainWindow mainWindow)
+        var mainWindow = Window.GetWindow(this) as MainWindow ?? Application.Current?.MainWindow as MainWindow;
+        if (mainWindow is not null)
         {
             mainWindow.OpenImage(path);
             return;
@@ -154,6 +179,26 @@ public partial class MarkdownView : UserControl
         {
             Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
         }
+    }
+
+    private static Image? FindAncestorImage(DependencyObject? source)
+    {
+        while (source is not null)
+        {
+            if (source is Image image)
+            {
+                return image;
+            }
+
+            if (source is not Visual)
+            {
+                return null;
+            }
+
+            source = VisualTreeHelper.GetParent(source);
+        }
+
+        return null;
     }
 
     private void SelectAll_Click(object sender, RoutedEventArgs e)
