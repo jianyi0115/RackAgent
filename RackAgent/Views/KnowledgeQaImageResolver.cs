@@ -21,9 +21,11 @@ public sealed class KnowledgeQaImageResolver
         new(StringComparer.OrdinalIgnoreCase);
 
     private readonly Dictionary<string, KnowledgeQaSourceImage> _images = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Action<string>? _openAction;
 
-    public KnowledgeQaImageResolver(IEnumerable<KnowledgeQaSource>? sources)
+    public KnowledgeQaImageResolver(IEnumerable<KnowledgeQaSource>? sources, Action<string>? openAction = null)
     {
+        _openAction = openAction;
         if (sources is null)
         {
             return;
@@ -70,7 +72,7 @@ public sealed class KnowledgeQaImageResolver
             }
 
             var bitmap = LoadBitmap(absolutePath);
-            return new MarkdownImage(bitmap, tooltip, absolutePath);
+            return new MarkdownImage(bitmap, tooltip, absolutePath, null, _openAction);
         }
         catch
         {

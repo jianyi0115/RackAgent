@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -137,8 +138,22 @@ public partial class MarkdownView : UserControl
     private void RenderNow()
     {
         _isDirty = false;
-        var resolver = new KnowledgeQaImageResolver(Sources);
+        var resolver = new KnowledgeQaImageResolver(Sources, OpenImage);
         Viewer.Document = MarkdownFlowDocumentRenderer.Render(Markdown ?? string.Empty, resolver.Resolve);
+    }
+
+    private void OpenImage(string path)
+    {
+        if (Window.GetWindow(this) is MainWindow mainWindow)
+        {
+            mainWindow.OpenImage(path);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(path))
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
     }
 
     private void SelectAll_Click(object sender, RoutedEventArgs e)

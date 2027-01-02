@@ -29,6 +29,9 @@ public partial class MainWindow : Window
     /// <summary>当前已订阅 <see cref="INotifyPropertyChanged.PropertyChanged"/> 的 DataContext。</summary>
     private INotifyPropertyChanged? _observedDataContext;
 
+    /// <summary>是否跟随流式输出自动滚动到底部；用户向上滚动后暂停，回到底部恢复。</summary>
+    private bool _autoScroll = true;
+
     public MainWindow(MainViewModel viewModel, IDialogService dialogService)
     {
         InitializeComponent();
@@ -53,11 +56,90 @@ public partial class MainWindow : Window
     {
         if (_viewModel.Messages is INotifyCollectionChanged collection)
         {
-            collection.CollectionChanged += (_, _) => ScrollToEnd();
+            collection.CollectionChanged += OnMessagesCollectionChanged;
         }
 
         _viewModel.ContentUpdated += (_, _) => ScrollToEnd();
+
+        // 挂在窗口层并使用 handledEventsToo，避免消息区内部控件把滚轮事件标记为已处理后收不到。
+        AddHandler(
+            Mouse.PreviewMouseWheelEvent,
+            new MouseWheelEventHandler(OnWindowPreviewMouseWheel),
+            handledEventsToo: true);
+
         ScrollToEnd();
+    }
+
+    private void OnMessagesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action == NotifyCollectionChangedAction.Reset)
+        {
+            _autoScroll = true;
+        }
+        else if (e.Action == NotifyCollectionChangedAction.Add &&
+                 _viewModel.Messages.Count > 0 &&
+                 _viewModel.Messages[^1].Kind == ChatMessageKind.User)
+        {
+            // 发送新问题后重新恢复跟随到底部。
+            _autoScroll = true;
+        }
+
+        ScrollToEnd();
+    }
+
+    private void OnWindowPreviewMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        if (!IsPointInMessagesScroll(e.GetPosition(MessagesScroll)))
+        {
+            return;
+        }
+
+        if (e.Delta > 0)
+        {
+            // 用户向上滚动：暂停自动滚动。
+            _autoScroll = false;
+        }
+        else if (e.Delta < 0)
+        {
+            // 滚动动作在本事件处理完成后生效，再检查是否已滑到底部；
+            // 回到底部后恢复自动滚动。
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (IsNearBottom())
+                {
+                    _autoScroll = true;
+                }
+            }), DispatcherPriority.Input);
+        }
+    }
+
+    private bool IsPointInMessagesScroll(Point position) =>
+        position.X >= 0 &&
+        position.Y >= 0 &&
+        position.X <= MessagesScroll.ActualWidth &&
+        position.Y <= MessagesScroll.ActualHeight;
+
+    private bool IsNearBottom() =>
+        MessagesScroll.VerticalOffset + MessagesScroll.ViewportHeight >= MessagesScroll.ExtentHeight - 2;
+
+    /// <summary>流式输出且正在自动跟随滚动时，禁止打开图片与参考文档。</summary>
+    internal bool IsAutoScrolling => _viewModel.IsBusy && _autoScroll;
+
+    internal void OpenImage(string path)
+    {
+        if (IsAutoScrolling || string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            _dialogService.ShowError("无法打开图片", ex.Message);
+        }
     }
 
     private void OnDataContextChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -153,7 +235,18 @@ public partial class MainWindow : Window
 
     private void ScrollToEnd()
     {
-        Dispatcher.BeginInvoke(new Action(() => MessagesScroll.ScrollToEnd()), DispatcherPriority.Background);
+        if (!_autoScroll)
+        {
+            return;
+        }
+
+        Dispatcher.BeginInvoke(new Action(() =>
+        {
+            if (_autoScroll)
+            {
+                MessagesScroll.ScrollToEnd();
+            }
+        }), DispatcherPriority.Background);
     }
 
     private void MessageText_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
@@ -174,6 +267,12 @@ public partial class MainWindow : Window
 
     private void QaSource_MouseLeftButtonUp(object sender, MouseButtonEventArgs e)
     {
+        if (IsAutoScrolling)
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (sender is FrameworkElement { DataContext: KnowledgeQaSource source } &&
             !string.IsNullOrWhiteSpace(source.SourceFile))
         {
