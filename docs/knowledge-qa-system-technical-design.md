@@ -10,7 +10,7 @@
 > - 已实现：配置与设置界面（含存储类型、知识库读取模型、通用/读取模型思考开关）、JSON/SQLite/FTS5 三层存储与重建、DOCX/PDF 解析与扫描件检测、图片抽取与可选 caption、PageIndex 风格树生成与校验、父/子切块与超长叶子拆分、树导航与 BM25 文档初筛、零命中确定性拒答、`TextSearchProvider` 注入与过滤式会话历史、来源事件与来源卡片、Markdown 内嵌图片按图片 ID 渲染、底部文档引用单击打开原文档、文档启用/禁用及重建索引排除禁用文档、文档导入/删除/重组索引与校验、存储类型切换和 SQLite/BM25 降级清理。
 > - 可选增强项说明：`RenderPageImages`（Docnet.Core 逐页渲染）作为默认关闭的可选能力，配置字段已保留；当前版本配置为 `true` 时会跳过页面渲染并记录警告，不影响文本解析、嵌入图片抽取与问答主链路。其余设计内容已实现。
 > - 后续增量：按图片 ID 的 Markdown 图文混合输出、独立知识库读取模型与思考开关、并行文档导航/缓存优化、检索与生成状态分离、Agent 调试模式等，均已在此设计基础上补充实现。
-> - **待实现增量（2027-01-02 设计）：** §9.8 新增「知识库应用模式」三种 Strategy 实现：`fixed_pipeline`（当前已实现的固定流水线）、`conversational`（多轮对话编排）、`tool_calling`（通用工具调用，知识库查询作为一个只读工具）。当前代码仅实现 `fixed_pipeline`；`ApplicationMode` 配置、其余两种模式及本文相关增量条目均为待实现设计，不改变上述已实现基线。
+> - **应用模式增量（2027-01-02 已实现）：** §9.8 新增「知识库应用模式」三种 Strategy 实现：`fixed_pipeline`（固定流水线）、`conversational`（多轮对话编排）、`tool_calling`（通用工具调用，知识库查询作为一个只读工具）。`ApplicationMode` 配置、模式二会话状态/查询规划/补充检索、模式三工具与历史脱敏均已实现并通过自动化测试；默认模式仍为 `fixed_pipeline`。
 
 ---
 
@@ -1535,9 +1535,9 @@ builder.Services.AddSingleton<KnowledgeQaModeRegistry>();
 - Release 构建 0 错误；发布单文件包含 SQLite 原生库与（若启用）PDFium；依赖许可清单无 AGPL、无 Python 运行时。
 - 性能：`sqlite` 模式相比纯 JSON 的查询延迟、BM25 对候选文档数的收敛效果有实测记录（而非只凭设计假设）；导航 LLM 调用量/耗时有埋点数据，确认不超预算。
 
-### 14.5 知识库应用模式增量实施与验收（待实现）
+### 14.5 知识库应用模式增量实施与验收（已实现）
 
-本节对应 §9.8 的增量设计，不改变上面已实现的 `fixed_pipeline` 基线。建议按三个阶段推进：
+本节对应 §9.8 的增量设计，不改变上面已实现的 `fixed_pipeline` 基线。已按以下三个阶段实现并通过测试：
 
 1. **P6 模式骨架与配置**：`ApplicationMode` 配置/校验/Clone/设置保存；`IKnowledgeQaMode`、`KnowledgeQaModeRegistry`、`KnowledgeQaModeBase`；把现有 `AgentFactory`/`AgentService` 的 QA 分支重构进 `FixedPipelineQaMode`，确保默认配置与现有全部测试零回归；`AgentRuntime` 持有模式实例。
 2. **P7 `conversational`**：`ConversationQaState` 与 `ConversationDocument.QaState` 持久化；`QaQueryPlanner`（结构化 JSON + 确定性回退）；上一轮证据引用恢复；有界补充检索与证据账本；澄清/零命中进入宿主历史；设置页应用模式下拉与状态展示。
@@ -1569,7 +1569,7 @@ builder.Services.AddSingleton<KnowledgeQaModeRegistry>();
 12. **引用持久化与文件生命周期**：来源只存元数据（不存父块全文）；删除文档/图片后旧会话的来源卡片可能指向不存在的文件，必须显示占位而非崩溃；`SessionJson` 不应含证据全文（须配 §9.5 的过滤式历史提供者，默认行为不满足）。`QaSources` 在流式结束/取消时的时序要按现有 `Progress<T>` 确保挂到正确助手消息（取消不挂半截来源）。
 13. **全局模式切换的体验风险**：QA 模式会替换系统提示词、卸载工具，且所有会话生效；用户从普通模式切过来可能惊讶。UI 必须在设置和状态区明示，切回普通模式恢复原配置；切换时沿用会话导出/重建/恢复流程，恢复失败按现有降级保留消息。
 14. **依赖与发布**：Sqlite 原生库 `e_sqlite3` 与 Docnet 的 PDFium 原生库必须随单文件发布并在干净机器验证；PdfPig/OpenXML 的锁版本和许可证登记；禁止引入 AGPL 组件或 Python 运行时。Docnet 仅在 `RenderPageImages=true` 才加载，但原生库仍在包内，需评估体积。
-15. **测试与声明**：上述基线验证已实现并有测试；§9.8 三种应用模式（除已实现的 `fixed_pipeline` 外）及 §14.5 仍为计划，尚无完整实现与测试。最终文档/README 不要把新增模式写成“已实现”；每一步以可复现夹具与 Release 构建为准。
+15. **测试与声明**：上述基线验证与 §9.8 三种应用模式、§14.5 增量均已实现并有自动化测试覆盖；后续新增能力仍须以可复现夹具与 Release 构建为准，不得在无测试的情况下宣称已实现。
 16. **模式切换与会话兼容**：三种模式的 Agent 构造、工具列表、历史形状不同（模式三含工具消息、模式二含 `QaState`）。切换模式必须保留 UI 消息；`DeserializeSessionAsync` 失败时只能降级新会话，不能丢用户消息或把旧模式证据/工具结果误当新模式证据。`QaState` 与 `Sources` 要向后兼容旧会话。
 17. **模式二成本、延迟与上下文陈旧**：查询规划与补充检索会增加读取模型调用；必须用读取模型、设置补充轮数/历史轮数上限、低延迟快路径，并记录调用量。活动文档/旧证据引用不能无限沿用；主题切换、文档删除/禁用、模式切换后必须清理或降级，避免检索被旧上下文锁死或引用失效节点。
 18. **模式三证据弱化与工具污染**：`tool_calling` 允许通用工具和模型知识，可能绕过知识库编造回答，必须通过设置页/徽标明示语义差异，并用工具指引尽量引导调用 `knowledge_query`；同时要限制知识库/总工具调用轮次防死循环，且验证 1.29.0 下工具调用/结果的会话存储过滤（与 §9.5 同类 P0 验证），确保父块全文不落入 `SessionJson`。
@@ -1586,4 +1586,4 @@ builder.Services.AddSingleton<KnowledgeQaModeRegistry>();
 - **存储稳妥可审计、可随包发布**：`<exe 所在目录>\knowledge` 下 JSON 是唯一事实来源；SQLite 与 FTS5 是可重建派生层，用一个 `StorageType` 控制三层；BM25 仅做文档级初筛、默认关闭、中文分词在应用层安全完成。知识库根与 `AppDataPaths.Root` 解耦，处理完成的目录可与 exe 一起发布。
 - **工程细节按代码落实**：新增配置必须同步 `AppSettings.Clone` / `SettingsStore` / `SettingsViewModel.SaveAsync`；MAF 1.29.0 的真实 API 为 sealed `TextSearchProvider`、`TextSearchProviderOptions.TextSearchBehavior.BeforeAIInvoke`、嵌套结果类型、`AsAIAgent(ChatClientAgentOptions)`；Word 不虚构页码；`docs_fts` 含 `doc_id`；不把 `temperature=0.1` 强加给不接受它的模型。
 
-本稿为设计依据，已按 §14 的里程碑、验证与验收实施，并在文首更新实现状态（2027-01-02）；§9.8 的三种知识库应用模式（其中 `fixed_pipeline` 为现有实现）与 §14.5 增量计划待实现，后续增量功能与验收数据可在实现状态或 `DESIGN.md` 中继续补充。
+本稿为设计依据，已按 §14 的里程碑、验证与验收实施，并在文首更新实现状态（2027-01-02）；§9.8 的三种知识库应用模式与 §14.5 增量均已实现，后续增量功能与验收数据可在实现状态或 `DESIGN.md` 中继续补充。
