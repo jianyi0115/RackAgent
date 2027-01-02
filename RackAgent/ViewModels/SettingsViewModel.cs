@@ -98,7 +98,7 @@ public partial class SettingsViewModel : ObservableObject
     {
         new KnowledgeQaModeOption(
             KnowledgeQaOptions.ModeFixedPipeline,
-            "固定流水线（当前）",
+            "固定流水线",
             "单次检索并注入证据；零命中固定拒答，不挂载通用工具，证据约束严格。"),
         new KnowledgeQaModeOption(
             KnowledgeQaOptions.ModeConversational,
