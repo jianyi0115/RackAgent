@@ -8,14 +8,43 @@ using RackAgent.Services;
 
 namespace RackAgent.ViewModels;
 
-public sealed class KnowledgeDocumentItemViewModel
+public partial class KnowledgeDocumentItemViewModel : ObservableObject
 {
-    public KnowledgeDocumentItemViewModel(KnowledgeQaDocumentInfo info)
+    private readonly Action? _selectionChanged;
+
+    public KnowledgeDocumentItemViewModel(KnowledgeQaDocumentInfo info, Action? selectionChanged = null)
     {
         Info = info;
+        _selectionChanged = selectionChanged;
+        HasSourceFile = !string.IsNullOrWhiteSpace(info.SourceFile) &&
+                        File.Exists(KnowledgeQaPaths.ToAbsolute(info.SourceFile));
     }
 
     public KnowledgeQaDocumentInfo Info { get; }
+
+    public bool HasSourceFile { get; }
+
+    [ObservableProperty]
+    private bool isSelected;
+
+    partial void OnIsSelectedChanged(bool value) => _selectionChanged?.Invoke();
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSelect))]
+    [NotifyPropertyChangedFor(nameof(IsActionEnabled))]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
+    private bool isProcessing;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSelect))]
+    [NotifyPropertyChangedFor(nameof(IsActionEnabled))]
+    private bool isBusy;
+
+    public bool CanSelect => HasSourceFile && !IsProcessing && !IsBusy;
+
+    public bool IsActionEnabled => !IsBusy && !IsProcessing;
+
+    public string ReprocessHint => HasSourceFile ? string.Empty : "源文件缺失，无法重新处理；请删除后重新导入。";
 
     public string DocId => Info.DocId;
 
@@ -41,6 +70,11 @@ public sealed class KnowledgeDocumentItemViewModel
     {
         get
         {
+            if (IsProcessing)
+            {
+                return "… 重新处理中";
+            }
+
             if (IsFailed)
             {
                 return $"✕ 失败：{Info.Error ?? "未知错误"}";
@@ -69,7 +103,8 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
     private readonly KnowledgeQaEngine _engine;
     private readonly ILogger<KnowledgeLibraryViewModel>? _logger;
     private IReadOnlyList<KnowledgeQaDocumentInfo> _allDocuments = Array.Empty<KnowledgeQaDocumentInfo>();
-    private CancellationTokenSource? _importCts;
+    private CancellationTokenSource? _operationCts;
+    private bool _suppressSelectionChanged;
     private string? _autoTitle;
     private string? _autoDocType;
 
@@ -116,12 +151,58 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
     [ObservableProperty]
     [NotifyCanExecuteChangedFor(nameof(ImportCommand))]
     [NotifyCanExecuteChangedFor(nameof(CancelImportCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelOperationCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReindexCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReprocessSelectedCommand))]
+    [NotifyPropertyChangedFor(nameof(IsOperationActive))]
     private bool isImporting;
 
     [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ImportCommand))]
     [NotifyCanExecuteChangedFor(nameof(ReindexCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReprocessSelectedCommand))]
     private bool isReindexing;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ImportCommand))]
+    [NotifyCanExecuteChangedFor(nameof(CancelOperationCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReindexCommand))]
+    [NotifyCanExecuteChangedFor(nameof(ReprocessSelectedCommand))]
+    [NotifyPropertyChangedFor(nameof(IsOperationActive))]
+    private bool isReprocessing;
+
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ReprocessSelectedCommand))]
+    [NotifyPropertyChangedFor(nameof(ReprocessSelectedButtonText))]
+    private int selectedCount;
+
+    public bool IsOperationActive => IsImporting || IsReprocessing;
+
+    public bool IsBusy => IsImporting || IsReindexing || IsReprocessing;
+
+    public string ReprocessSelectedButtonText => $"重新处理所选 ({SelectedCount})";
+
+    public bool? SelectAllState
+    {
+        get
+        {
+            var selectable = Documents.Where(item => item.CanSelect).ToList();
+            if (selectable.Count == 0)
+            {
+                return false;
+            }
+
+            var selected = selectable.Count(item => item.IsSelected);
+            if (selected == 0)
+            {
+                return false;
+            }
+
+            return selected == selectable.Count ? true : null;
+        }
+    }
+
+    public bool CanSelectAnyVisible => Documents.Any(item => item.CanSelect);
 
     [ObservableProperty]
     private double importProgress;
@@ -165,6 +246,40 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
 
     partial void OnShowArchivedChanged(bool value) => ApplyFilter();
 
+    partial void OnIsImportingChanged(bool value) => OnBusyFlagsChanged();
+
+    partial void OnIsReindexingChanged(bool value) => OnBusyFlagsChanged();
+
+    partial void OnIsReprocessingChanged(bool value) => OnBusyFlagsChanged();
+
+    private void OnBusyFlagsChanged()
+    {
+        var busy = IsBusy;
+        foreach (var item in Documents)
+        {
+            item.IsBusy = busy;
+        }
+
+        OnPropertyChanged(nameof(SelectAllState));
+        OnPropertyChanged(nameof(CanSelectAnyVisible));
+    }
+
+    private void OnItemSelectionChanged()
+    {
+        if (!_suppressSelectionChanged)
+        {
+            NotifySelectionStateChanged();
+        }
+    }
+
+    private void NotifySelectionStateChanged()
+    {
+        SelectedCount = Documents.Count(item => item.IsSelected);
+        OnPropertyChanged(nameof(SelectAllState));
+        OnPropertyChanged(nameof(CanSelectAnyVisible));
+        ReprocessSelectedCommand.NotifyCanExecuteChanged();
+    }
+
     private void RefreshDocuments()
     {
         try
@@ -197,15 +312,46 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
                 continue;
             }
 
-            Documents.Add(new KnowledgeDocumentItemViewModel(doc));
+            Documents.Add(new KnowledgeDocumentItemViewModel(doc, OnItemSelectionChanged)
+            {
+                IsBusy = IsBusy,
+            });
         }
+
+        NotifySelectionStateChanged();
     }
 
     private static bool IsFailedOrIndexing(KnowledgeQaDocumentInfo doc) =>
         string.Equals(doc.Status, KnowledgeQaConstants.StatusFailed, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(doc.Status, KnowledgeQaConstants.StatusIndexing, StringComparison.OrdinalIgnoreCase);
 
-    private bool CanImport() => !IsImporting;
+    [RelayCommand]
+    private void ToggleSelectAll()
+    {
+        var selectable = Documents.Where(item => item.CanSelect).ToList();
+        if (selectable.Count == 0)
+        {
+            return;
+        }
+
+        var selectAll = !selectable.All(item => item.IsSelected);
+        _suppressSelectionChanged = true;
+        try
+        {
+            foreach (var item in selectable)
+            {
+                item.IsSelected = selectAll;
+            }
+        }
+        finally
+        {
+            _suppressSelectionChanged = false;
+        }
+
+        NotifySelectionStateChanged();
+    }
+
+    private bool CanImport() => !IsBusy;
 
     [RelayCommand(CanExecute = nameof(CanImport))]
     private async Task ImportAsync()
@@ -229,8 +375,8 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
         IsImporting = true;
         ImportProgress = 0;
         ImportStageText = "准备导入…";
-        _importCts?.Dispose();
-        _importCts = new CancellationTokenSource();
+        _operationCts?.Dispose();
+        _operationCts = new CancellationTokenSource();
         var progress = new Progress<KnowledgeQaIngestProgress>(p =>
         {
             ImportProgress = p.Percent;
@@ -248,7 +394,7 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
                 ReplaceExistingVersion: false);
             try
             {
-                var info = await _ingestor.ImportAsync(request, progress, _importCts.Token);
+                var info = await _ingestor.ImportAsync(request, progress, _operationCts.Token);
                 StatusMessage = $"已导入并进入检索：《{info.Title}》v{info.Version}";
             }
             catch (KnowledgeQaVersionConflictException conflict)
@@ -260,7 +406,7 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
                     return;
                 }
 
-                var info = await _ingestor.ImportAsync(request with { ReplaceExistingVersion = true }, progress, _importCts.Token);
+                var info = await _ingestor.ImportAsync(request with { ReplaceExistingVersion = true }, progress, _operationCts.Token);
                 StatusMessage = $"已导入新版本：《{info.Title}》v{info.Version}，旧版本已归档。";
             }
         }
@@ -277,8 +423,8 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
         {
             IsImporting = false;
             ImportStageText = string.Empty;
-            _importCts?.Dispose();
-            _importCts = null;
+            _operationCts?.Dispose();
+            _operationCts = null;
             RefreshDocuments();
         }
     }
@@ -288,11 +434,158 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanCancelImport))]
     private void CancelImport()
     {
-        _importCts?.Cancel();
+        _operationCts?.Cancel();
         ImportStageText = "正在取消…";
     }
 
-    private bool CanReindex() => !IsImporting && !IsReindexing;
+    private bool CanCancelOperation() => IsImporting || IsReprocessing;
+
+    [RelayCommand(CanExecute = nameof(CanCancelOperation))]
+    private void CancelOperation()
+    {
+        _operationCts?.Cancel();
+        ImportStageText = "正在取消…";
+    }
+
+    private bool CanReprocessSelected() => !IsBusy && SelectedCount > 0;
+
+    [RelayCommand(CanExecute = nameof(CanReprocessSelected))]
+    private async Task ReprocessSelectedAsync()
+    {
+        StatusMessage = string.Empty;
+        if (IsBusy)
+        {
+            return;
+        }
+
+        var selectedItems = Documents.Where(item => item.IsSelected).ToList();
+        if (selectedItems.Count == 0)
+        {
+            return;
+        }
+
+        var ineligible = selectedItems.Where(item => !item.HasSourceFile).ToList();
+        if (ineligible.Count > 0)
+        {
+            StatusMessage = $"以下文档缺少源文件，无法重新处理：{string.Join("、", ineligible.Select(item => $"《{item.Title}》"))}";
+            return;
+        }
+
+        var preview = selectedItems.Take(5)
+            .Select(item => $"《{item.Title}》v{item.Version}")
+            .ToList();
+        var confirmMessage = selectedItems.Count == 1
+            ? $"确定重新处理{preview[0]}？\n\n将使用当前解析与模型配置重新解析源文件并重建索引，可能调用模型且耗时较长。\n处理失败时会保留原有可用索引，不会影响现有检索。"
+            : $"确定重新处理所选的 {selectedItems.Count} 篇文档？\n\n{string.Join("\n", preview)}\n" +
+              (selectedItems.Count > preview.Count ? $"… 等 {selectedItems.Count} 篇\n" : string.Empty) +
+              "\n将逐篇重新解析源文件并重建索引，可能调用模型且耗时较长。\n处理失败时会保留原有可用索引，不会影响现有检索。";
+
+        if (!await _dialogService.ConfirmAsync("重新处理文档", confirmMessage))
+        {
+            return;
+        }
+
+        var snapshot = selectedItems
+            .Select(item => new DocReprocessTarget(item.DocId, item.Title, item.Version))
+            .ToList();
+
+        IsReprocessing = true;
+        ImportProgress = 0;
+        ImportStageText = "准备重新处理…";
+        _operationCts?.Dispose();
+        _operationCts = new CancellationTokenSource();
+        var token = _operationCts.Token;
+        var succeeded = new List<string>();
+        var failed = new List<(string Title, string Error)>();
+        var cancelled = false;
+
+        try
+        {
+            for (var i = 0; i < snapshot.Count; i++)
+            {
+                if (token.IsCancellationRequested)
+                {
+                    cancelled = true;
+                    break;
+                }
+
+                var target = snapshot[i];
+                var item = Documents.FirstOrDefault(doc =>
+                    string.Equals(doc.DocId, target.DocId, StringComparison.Ordinal));
+                if (item is not null)
+                {
+                    item.IsProcessing = true;
+                }
+
+                var index = i;
+                var total = snapshot.Count;
+                ImportProgress = (int)(index * 100.0 / total);
+                ImportStageText = $"正在重新处理 {index + 1}/{total} · 《{target.Title}》…";
+                var progress = new Progress<KnowledgeQaIngestProgress>(p =>
+                {
+                    ImportProgress = (int)(((index + p.Percent / 100.0) / total) * 100);
+                    ImportStageText =
+                        $"正在重新处理 {index + 1}/{total} · 《{target.Title}》 · {p.Message} ({p.Percent}%)";
+                });
+
+                try
+                {
+                    await _ingestor.ReprocessAsync(target.DocId, progress, token);
+                    succeeded.Add(target.Title);
+                    ImportProgress = (int)((index + 1) * 100.0 / total);
+                }
+                catch (OperationCanceledException)
+                {
+                    cancelled = true;
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger?.LogWarning(ex, "重新处理文档失败：{DocId}", target.DocId);
+                    failed.Add((target.Title, ex.Message));
+                    ImportProgress = (int)((index + 1) * 100.0 / total);
+                }
+                finally
+                {
+                    if (item is not null)
+                    {
+                        item.IsProcessing = false;
+                    }
+                }
+            }
+        }
+        finally
+        {
+            IsReprocessing = false;
+            ImportStageText = string.Empty;
+            _operationCts?.Dispose();
+            _operationCts = null;
+            RefreshDocuments();
+
+            if (cancelled)
+            {
+                var remaining = Math.Max(0, snapshot.Count - succeeded.Count - failed.Count);
+                StatusMessage =
+                    $"已取消重新处理：已完成 {succeeded.Count} 篇，失败 {failed.Count} 篇，剩余 {remaining} 篇未处理。";
+            }
+            else if (failed.Count > 0)
+            {
+                var failedPreview = failed.Take(5)
+                    .Select(failure => $"《{failure.Title}》：{failure.Error}");
+                StatusMessage =
+                    $"重新处理完成：成功 {succeeded.Count} 篇，失败 {failed.Count} 篇。\n{string.Join("\n", failedPreview)}" +
+                    (failed.Count > 5 ? $"\n… 等 {failed.Count} 篇失败" : string.Empty);
+            }
+            else
+            {
+                StatusMessage = $"重新处理完成：成功 {succeeded.Count} 篇。";
+            }
+        }
+    }
+
+    private sealed record DocReprocessTarget(string DocId, string Title, string Version);
+
+    private bool CanReindex() => !IsBusy;
 
     [RelayCommand(CanExecute = nameof(CanReindex))]
     private async Task ReindexAsync()
@@ -320,7 +613,7 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
     [RelayCommand]
     private async Task ToggleEnabledAsync(KnowledgeDocumentItemViewModel? item)
     {
-        if (item is null || IsImporting)
+        if (item is null || IsBusy || item.IsProcessing)
         {
             return;
         }
@@ -347,7 +640,7 @@ public partial class KnowledgeLibraryViewModel : ObservableObject
     [RelayCommand]
     private async Task DeleteAsync(KnowledgeDocumentItemViewModel? item)
     {
-        if (item is null || IsImporting)
+        if (item is null || IsBusy || item.IsProcessing)
         {
             return;
         }

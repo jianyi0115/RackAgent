@@ -3,8 +3,8 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="clr-namespace:RackAgent.ViewModels"
         Title="知识库 - RackAgent"
-        Width="860"
-        Height="640"
+        Width="900"
+        Height="660"
         WindowStartupLocation="CenterOwner"
         Background="#F8FAFC">
     <Window.Resources>
@@ -30,6 +30,7 @@
 
     <Grid Margin="16">
         <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -110,24 +111,40 @@
             </StackPanel>
         </Border>
 
-        <Grid Grid.Row="2" Margin="0,10,0,4">
+        <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,10,0,0" VerticalAlignment="Center">
+            <TextBlock Text="{Binding SelectedCount, StringFormat=已选 {0} 篇}"
+                       FontSize="12" Foreground="#475569" VerticalAlignment="Center" Margin="2,0,12,0" />
+            <Button Content="{Binding ReprocessSelectedButtonText}"
+                    Style="{StaticResource PrimaryButtonStyle}"
+                    Command="{Binding ReprocessSelectedCommand}"
+                    ToolTip="使用当前解析与模型配置重新解析所选文档的源文件并重建索引" />
+        </StackPanel>
+
+        <Grid Grid.Row="3" Margin="0,10,0,4">
             <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="32" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="70" />
-                <ColumnDefinition Width="110" />
-                <ColumnDefinition Width="80" />
-                <ColumnDefinition Width="240" />
-                <ColumnDefinition Width="140" />
+                <ColumnDefinition Width="100" />
+                <ColumnDefinition Width="70" />
+                <ColumnDefinition Width="220" />
+                <ColumnDefinition Width="130" />
             </Grid.ColumnDefinitions>
-            <TextBlock Grid.Column="0" Text="标题" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
-            <TextBlock Grid.Column="1" Text="版本" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
-            <TextBlock Grid.Column="2" Text="模块" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
-            <TextBlock Grid.Column="3" Text="类型" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
-            <TextBlock Grid.Column="4" Text="状态" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
-            <TextBlock Grid.Column="5" Text="操作" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
+            <CheckBox Grid.Column="0"
+                      IsThreeState="True"
+                      IsChecked="{Binding SelectAllState, Mode=OneWay}"
+                      IsEnabled="{Binding CanSelectAnyVisible}"
+                      Command="{Binding ToggleSelectAllCommand}"
+                      VerticalAlignment="Center" />
+            <TextBlock Grid.Column="1" Text="标题" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
+            <TextBlock Grid.Column="2" Text="版本" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
+            <TextBlock Grid.Column="3" Text="模块" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
+            <TextBlock Grid.Column="4" Text="类型" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
+            <TextBlock Grid.Column="5" Text="状态" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
+            <TextBlock Grid.Column="6" Text="操作" FontSize="12" FontWeight="SemiBold" Foreground="#334155" />
         </Grid>
 
-        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+        <ScrollViewer Grid.Row="4" VerticalScrollBarVisibility="Auto">
             <ItemsControl ItemsSource="{Binding Documents}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="{x:Type vm:KnowledgeDocumentItemViewModel}">
@@ -135,31 +152,39 @@
                                 Padding="10,8" Margin="0,0,0,6">
                             <Grid>
                                 <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="32" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="70" />
-                                    <ColumnDefinition Width="110" />
-                                    <ColumnDefinition Width="80" />
-                                    <ColumnDefinition Width="240" />
-                                    <ColumnDefinition Width="140" />
+                                    <ColumnDefinition Width="100" />
+                                    <ColumnDefinition Width="70" />
+                                    <ColumnDefinition Width="220" />
+                                    <ColumnDefinition Width="130" />
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="{Binding Title}" FontSize="13" Foreground="#0F172A"
+                                <CheckBox Grid.Column="0"
+                                          IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                          IsEnabled="{Binding CanSelect}"
+                                          ToolTip="{Binding ReprocessHint}"
+                                          VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="13" Foreground="#0F172A"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Grid.Column="1" Text="{Binding Version}" FontSize="12" Foreground="#475569"
+                                <TextBlock Grid.Column="2" Text="{Binding Version}" FontSize="12" Foreground="#475569"
                                            VerticalAlignment="Center" />
-                                <TextBlock Grid.Column="2" Text="{Binding ModuleName}" FontSize="12" Foreground="#475569"
+                                <TextBlock Grid.Column="3" Text="{Binding ModuleName}" FontSize="12" Foreground="#475569"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Grid.Column="3" Text="{Binding DocType}" FontSize="12" Foreground="#475569"
+                                <TextBlock Grid.Column="4" Text="{Binding DocType}" FontSize="12" Foreground="#475569"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Grid.Column="4" Text="{Binding StatusText}" FontSize="12" Foreground="#475569"
+                                <TextBlock Grid.Column="5" Text="{Binding StatusText}" FontSize="12" Foreground="#475569"
                                            VerticalAlignment="Center" TextWrapping="Wrap" />
-                                <StackPanel Grid.Column="5" Orientation="Horizontal" VerticalAlignment="Center">
+                                <StackPanel Grid.Column="6" Orientation="Horizontal" VerticalAlignment="Center">
                                     <Button Content="{Binding ToggleEnabledText}" FontSize="11" Padding="8,3"
                                             Style="{StaticResource LibraryButtonStyle}"
+                                            IsEnabled="{Binding IsActionEnabled}"
                                             Visibility="{Binding CanToggleEnabled, Converter={StaticResource BoolToVisibility}}"
                                             Command="{Binding DataContext.ToggleEnabledCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                             CommandParameter="{Binding}" />
                                     <Button Content="删除" FontSize="11" Padding="8,3" Margin="6,0,0,0"
                                             Style="{StaticResource LibraryButtonStyle}"
+                                            IsEnabled="{Binding IsActionEnabled}"
                                             Command="{Binding DataContext.DeleteCommand, RelativeSource={RelativeSource AncestorType=Window}}"
                                             CommandParameter="{Binding}" />
                                 </StackPanel>
@@ -170,7 +195,7 @@
             </ItemsControl>
         </ScrollViewer>
 
-        <Border Grid.Row="4" Margin="0,10,0,0">
+        <Border Grid.Row="5" Margin="0,10,0,0">
             <StackPanel>
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -182,9 +207,9 @@
                                TextWrapping="Wrap" VerticalAlignment="Center" />
                     <ProgressBar Grid.Column="1" Width="180" Height="14" Minimum="0" Maximum="100"
                                  Value="{Binding ImportProgress}" Margin="8,0"
-                                 Visibility="{Binding IsImporting, Converter={StaticResource BoolToVisibility}}" />
-                    <Button Grid.Column="2" Content="取消导入" Style="{StaticResource LibraryButtonStyle}"
-                            Command="{Binding CancelImportCommand}" />
+                                 Visibility="{Binding IsOperationActive, Converter={StaticResource BoolToVisibility}}" />
+                    <Button Grid.Column="2" Content="取消" Style="{StaticResource LibraryButtonStyle}"
+                            Command="{Binding CancelOperationCommand}" />
                 </Grid>
                 <TextBlock Text="{Binding ImportStageText}" Foreground="#64748B" FontSize="11" Margin="0,4,0,0" />
             </StackPanel>

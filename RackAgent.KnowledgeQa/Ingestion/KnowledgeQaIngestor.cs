@@ -307,6 +307,337 @@ public sealed class KnowledgeQaIngestor : IKnowledgeQaIngestor
         }
     }
 
+    public async Task<KnowledgeQaDocumentInfo> ReprocessAsync(
+        string docId,
+        IProgress<KnowledgeQaIngestProgress>? progress,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(docId))
+        {
+            throw new ArgumentException("文档 id 不能为空。", nameof(docId));
+        }
+
+        await _engine.WriteLock.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            var chatClient = _engine.ChatClient
+                ?? throw new InvalidOperationException("尚未配置默认模型，请先在设置中选择。");
+            var options = _engine.Options.Clone();
+            if (options.RenderPageImages)
+            {
+                _logger?.LogWarning("RenderPageImages 在本版本中未启用页面渲染，已跳过页面图补充。");
+            }
+
+            var catalog = _engine.CatalogStore.Read();
+            var existing = catalog.Documents.FirstOrDefault(doc =>
+                string.Equals(doc.DocId, docId, StringComparison.Ordinal));
+            if (existing is null)
+            {
+                throw new InvalidOperationException("文档不存在或已被删除，请刷新列表。");
+            }
+
+            if (string.Equals(existing.Status, KnowledgeQaConstants.StatusIndexing, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException("文档正在处理中，请稍后再试。");
+            }
+
+            if (string.IsNullOrWhiteSpace(existing.SourceFile))
+            {
+                throw new FileNotFoundException("源文件缺失，无法重新处理。");
+            }
+
+            var sourcePath = KnowledgeQaPaths.ToAbsolute(existing.SourceFile);
+            if (!File.Exists(sourcePath))
+            {
+                throw new FileNotFoundException("源文件缺失，无法重新处理。", sourcePath);
+            }
+
+            var extension = Path.GetExtension(sourcePath).ToLowerInvariant();
+            if (extension is not (".docx" or ".pdf"))
+            {
+                throw new InvalidOperationException("源文件类型不受支持，仅支持 .docx 与 PDF。");
+            }
+
+            var sourceInfo = new FileInfo(sourcePath);
+            if (sourceInfo.Length == 0)
+            {
+                throw new InvalidOperationException("源文件为空，无法重新处理。");
+            }
+
+            if (sourceInfo.Length > KnowledgeQaConstants.MaxImportFileBytes)
+            {
+                throw new InvalidOperationException("源文件超过 200 MB 上限，无法重新处理。");
+            }
+
+            var sourceSha256 = await Hashing.Sha256HexAsync(sourcePath, ct).ConfigureAwait(false);
+            var originalWasReady = string.Equals(
+                existing.Status,
+                KnowledgeQaConstants.StatusReady,
+                StringComparison.OrdinalIgnoreCase);
+            var hasOtherActive = catalog.Documents.Any(other =>
+                !ReferenceEquals(other, existing) &&
+                string.Equals(other.DocKey, existing.DocKey, StringComparison.OrdinalIgnoreCase) &&
+                other.IsActive &&
+                string.Equals(other.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase));
+            var updatedIsActive = originalWasReady ? existing.IsActive : !hasOtherActive;
+            var now = DateTimeOffset.UtcNow;
+            var updated = new KnowledgeQaDocumentInfo
+            {
+                DocId = existing.DocId,
+                DocKey = existing.DocKey,
+                Title = existing.Title,
+                ModuleName = existing.ModuleName,
+                DocType = existing.DocType,
+                Version = existing.Version,
+                Summary = existing.Summary,
+                IsActive = updatedIsActive,
+                IsEnabled = existing.IsEnabled,
+                Status = KnowledgeQaConstants.StatusReady,
+                Error = null,
+                SourceFile = existing.SourceFile,
+                SourceSha256 = sourceSha256,
+                LocatorKind = existing.LocatorKind,
+                CreatedAt = existing.CreatedAt,
+                IndexedAt = now,
+            };
+
+            progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Queued, 0, "已加入重新处理队列。"));
+            var jobId = $"{existing.DocId}-reprocess-{Guid.NewGuid():N}";
+            var stagingDirectory = KnowledgeQaPaths.StagingDirectory(jobId);
+            Directory.CreateDirectory(stagingDirectory);
+            var backupJson = Path.Combine(stagingDirectory, "backup-json");
+            var backupImages = Path.Combine(stagingDirectory, "backup-images");
+            var finalJson = KnowledgeQaPaths.JsonDocumentDirectory(existing.DocId);
+            var finalImages = KnowledgeQaPaths.ImagesDirectory(existing.DocId);
+            var hadJsonBackup = false;
+            var hadImagesBackup = false;
+            var writeStarted = false;
+            StoragePipeline? pipeline = null;
+            try
+            {
+                pipeline = _engine.CreatePipeline();
+                ct.ThrowIfCancellationRequested();
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Parsing, 10, "正在解析文档…"));
+                var parsed = extension == ".docx"
+                    ? _docxParser.Parse(sourcePath)
+                    : _pdfParser.Parse(sourcePath);
+                updated.LocatorKind = parsed.LocatorKind;
+
+                ct.ThrowIfCancellationRequested();
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.ExtractingImages, 30, "正在抽取图片…"));
+                var extractedImages = _imageExtractor.Extract(parsed, existing.DocId, options.MinImageSide);
+                var stagingImages = Path.Combine(stagingDirectory, "images");
+                Directory.CreateDirectory(stagingImages);
+                foreach (var image in extractedImages)
+                {
+                    var target = Path.Combine(
+                        stagingImages,
+                        image.ContentRelativePath.Replace('/', Path.DirectorySeparatorChar));
+                    var targetDirectory = Path.GetDirectoryName(target);
+                    if (!string.IsNullOrEmpty(targetDirectory))
+                    {
+                        Directory.CreateDirectory(targetDirectory);
+                    }
+
+                    await File.WriteAllBytesAsync(target, image.Data, ct).ConfigureAwait(false);
+                }
+
+                ct.ThrowIfCancellationRequested();
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.BuildingTree, 45, "正在生成树索引…"));
+                var tree = await _treeBuilder.BuildAsync(parsed, existing.DocId, chatClient, ct).ConfigureAwait(false);
+                var summaryParts = tree.Roots
+                    .Select(root => root.Summary)
+                    .Where(summary => !string.IsNullOrWhiteSpace(summary))
+                    .ToList();
+                if (summaryParts.Count > 0)
+                {
+                    updated.Summary = string.Join("；", summaryParts);
+                }
+
+                ct.ThrowIfCancellationRequested();
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Captioning, 60, "正在生成图片描述…"));
+                await _imageCaptioner
+                    .CaptionAsync(extractedImages, _engine.CaptionClient, options.CaptionModelLabel, ct)
+                    .ConfigureAwait(false);
+
+                ct.ThrowIfCancellationRequested();
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Chunking, 75, "正在切块与校验…"));
+                var chunking = _chunker.Process(existing.DocId, parsed, extractedImages, tree);
+                var imagesDocument = new ImagesDocument
+                {
+                    SchemaVersion = KnowledgeQaConstants.SchemaVersion,
+                    DocId = existing.DocId,
+                    Images = extractedImages.Select(image => image.Metadata).ToList(),
+                };
+
+                ct.ThrowIfCancellationRequested();
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Writing, 85, "正在写入知识库…"));
+
+                if (Directory.Exists(finalJson))
+                {
+                    CopyDirectory(finalJson, backupJson);
+                    hadJsonBackup = true;
+                }
+
+                if (Directory.Exists(finalImages))
+                {
+                    CopyDirectory(finalImages, backupImages);
+                    hadImagesBackup = true;
+                }
+
+                writeStarted = true;
+                var bundle = new DocumentBundle
+                {
+                    Info = updated,
+                    Tree = chunking.Tree,
+                    Chunks = chunking.Chunks,
+                    Images = imagesDocument,
+                    SourceFilePath = sourcePath,
+                };
+
+                await pipeline.Layers[0].WriteAsync(bundle, ct).ConfigureAwait(false);
+
+                var imagesParent = Path.GetDirectoryName(finalImages);
+                if (!string.IsNullOrEmpty(imagesParent))
+                {
+                    Directory.CreateDirectory(imagesParent);
+                }
+
+                if (Directory.Exists(finalImages))
+                {
+                    Directory.Delete(finalImages, recursive: true);
+                }
+
+                if (Directory.Exists(stagingImages))
+                {
+                    Directory.Move(stagingImages, finalImages);
+                }
+
+                for (var i = 1; i < pipeline.Layers.Count; i++)
+                {
+                    ct.ThrowIfCancellationRequested();
+                    await pipeline.Layers[i].WriteAsync(bundle, ct).ConfigureAwait(false);
+                }
+
+                var updatedCatalog = new CatalogDocument
+                {
+                    SchemaVersion = catalog.SchemaVersion,
+                    Documents = catalog.Documents
+                        .Select(doc => ReferenceEquals(doc, existing) ? updated : doc)
+                        .ToList(),
+                };
+                await _engine.CatalogStore.WriteAsync(updatedCatalog, ct).ConfigureAwait(false);
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Ready, 100, "文档已重新处理并可参与检索。"));
+                return updated;
+            }
+            catch (Exception ex)
+            {
+                if (writeStarted)
+                {
+                    RestoreDirectory(backupJson, finalJson, hadJsonBackup, _logger);
+                    RestoreDirectory(backupImages, finalImages, hadImagesBackup, _logger);
+
+                    if (originalWasReady && hadJsonBackup && pipeline is not null)
+                    {
+                        try
+                        {
+                            var oldBundle = _engine.JsonRepository.LoadBundle(existing);
+                            if (oldBundle is not null)
+                            {
+                                for (var i = 1; i < pipeline.Layers.Count; i++)
+                                {
+                                    await pipeline.Layers[i].WriteAsync(oldBundle, CancellationToken.None)
+                                        .ConfigureAwait(false);
+                                }
+                            }
+                        }
+                        catch (Exception restoreEx)
+                        {
+                            _logger?.LogWarning(restoreEx, "重新处理失败后恢复旧派生索引失败：{DocId}", existing.DocId);
+                        }
+                    }
+                }
+
+                if (!originalWasReady)
+                {
+                    try
+                    {
+                        existing.Status = KnowledgeQaConstants.StatusFailed;
+                        existing.IsActive = false;
+                        existing.Error = ex is OperationCanceledException
+                            ? "重新处理已取消。"
+                            : ex.Message;
+                        await _engine.CatalogStore.WriteAsync(catalog, CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception catalogEx)
+                    {
+                        _logger?.LogWarning(catalogEx, "写入重新处理失败状态失败：{DocId}", existing.DocId);
+                    }
+                }
+
+                if (ex is OperationCanceledException)
+                {
+                    progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Cancelled, 100, "重新处理已取消。"));
+                }
+                else
+                {
+                    progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Failed, 100, ex.Message));
+                }
+
+                throw;
+            }
+            finally
+            {
+                TryDeleteDirectory(stagingDirectory);
+            }
+        }
+        finally
+        {
+            _engine.WriteLock.Release();
+        }
+    }
+
+    private static void CopyDirectory(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
+        {
+            var relative = Path.GetRelativePath(source, file);
+            var destination = Path.Combine(target, relative);
+            var directory = Path.GetDirectoryName(destination);
+            if (!string.IsNullOrEmpty(directory))
+            {
+                Directory.CreateDirectory(directory);
+            }
+
+            File.Copy(file, destination, overwrite: true);
+        }
+    }
+
+    private static void RestoreDirectory(
+        string backup,
+        string target,
+        bool hadBackup,
+        ILogger? logger)
+    {
+        try
+        {
+            if (Directory.Exists(target))
+            {
+                Directory.Delete(target, recursive: true);
+            }
+
+            if (hadBackup && Directory.Exists(backup))
+            {
+                CopyDirectory(backup, target);
+            }
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "恢复重新处理前的目录失败：{Target}", target);
+        }
+    }
+
     private static void Preflight(KnowledgeQaImportRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.SourcePath))

@@ -37,6 +37,13 @@ public interface IKnowledgeQaIngestor
         KnowledgeQaImportRequest request,
         IProgress<KnowledgeQaIngestProgress>? progress,
         CancellationToken ct = default);
+
+    /// <summary>使用已保存的源文件重新解析并重建已有文档；保留 DocId/版本/启用与归档语义。</summary>
+    Task<KnowledgeQaDocumentInfo> ReprocessAsync(
+        string docId,
+        IProgress<KnowledgeQaIngestProgress>? progress,
+        CancellationToken ct = default) =>
+        throw new NotSupportedException("当前入库服务不支持重新处理。");
 }
 
 public interface IKnowledgeQaLibrary

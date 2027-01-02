@@ -323,7 +323,24 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
     private sealed class FakeKnowledgeQaIngestor : IKnowledgeQaIngestor
     {
         public List<KnowledgeQaImportRequest> Requests { get; } = new();
+        public List<string> ReprocDocIds { get; } = new();
         public Func<KnowledgeQaImportRequest, IProgress<KnowledgeQaIngestProgress>?, CancellationToken, Task<KnowledgeQaDocumentInfo>>? Handler { get; set; }
+        public Func<string, IProgress<KnowledgeQaIngestProgress>?, CancellationToken, Task<KnowledgeQaDocumentInfo>>? ReprocessHandler { get; set; }
+
+        public Task<KnowledgeQaDocumentInfo> ReprocessAsync(
+            string docId,
+            IProgress<KnowledgeQaIngestProgress>? progress,
+            CancellationToken ct = default)
+        {
+            ReprocDocIds.Add(docId);
+            if (ReprocessHandler is not null)
+            {
+                return ReprocessHandler(docId, progress, ct);
+            }
+
+            progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Ready, 100, "文档已重新处理。"));
+            return Task.FromResult(MakeDoc(docId, docId, "ready", true));
+        }
 
         public Task<KnowledgeQaDocumentInfo> ImportAsync(
             KnowledgeQaImportRequest request,
@@ -475,6 +492,78 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
             Assert.Equal("禁用", item.ToggleEnabledText);
             Assert.Contains("活动/就绪", item.StatusText);
             Assert.Contains("1 活动", vm.StatusSummary);
+        });
+    }
+
+    [Fact]
+    public void KnowledgeLibraryViewModel_BatchSelectionAndReprocessSelected()
+    {
+        RunWithInlineSyncContext(async () =>
+        {
+            var library = new FakeKnowledgeQaLibrary();
+            var first = MakeDoc("doc1", "文档一", "ready", true);
+            first.SourceFile = "library/sources/doc1/manual.pdf";
+            var second = MakeDoc("doc2", "文档二", "ready", false);
+            second.SourceFile = "library/sources/doc2/manual.pdf";
+            var missing = MakeDoc("doc3", "缺源文件", "failed", false);
+            missing.SourceFile = "library/sources/doc3/missing.pdf";
+            library.Documents.AddRange(new[] { first, second, missing });
+
+            Directory.CreateDirectory(Path.Combine(_knowledgeDir, "library", "sources", "doc1"));
+            File.WriteAllText(Path.Combine(_knowledgeDir, "library", "sources", "doc1", "manual.pdf"), "x");
+            Directory.CreateDirectory(Path.Combine(_knowledgeDir, "library", "sources", "doc2"));
+            File.WriteAllText(Path.Combine(_knowledgeDir, "library", "sources", "doc2", "manual.pdf"), "x");
+
+            var ingestor = new FakeKnowledgeQaIngestor();
+            var dialog = new FakeDialogService();
+            var engine = new KnowledgeQaEngine(new KnowledgeQaEngineOptions { StorageType = "json" });
+            var vm = new KnowledgeLibraryViewModel(library, ingestor, dialog, engine, NullLogger<KnowledgeLibraryViewModel>.Instance);
+            vm.Load();
+
+            var item1 = vm.Documents.Single(d => d.DocId == "doc1");
+            var itemMissing = vm.Documents.Single(d => d.DocId == "doc3");
+            Assert.True(item1.CanSelect);
+            Assert.False(itemMissing.CanSelect);
+            Assert.True(vm.CanSelectAnyVisible);
+            Assert.Equal(false, vm.SelectAllState);
+            Assert.False(vm.ReprocessSelectedCommand.CanExecute(null));
+
+            item1.IsSelected = true;
+            Assert.Equal(1, vm.SelectedCount);
+            Assert.Equal(true, vm.SelectAllState);
+            Assert.True(vm.ReprocessSelectedCommand.CanExecute(null));
+
+            vm.ToggleSelectAllCommand.Execute(null);
+            Assert.Equal(0, vm.SelectedCount);
+            Assert.Equal(false, vm.SelectAllState);
+
+            vm.ShowArchived = true;
+            Assert.Equal(0, vm.SelectedCount);
+            vm.ToggleSelectAllCommand.Execute(null);
+            Assert.Equal(2, vm.SelectedCount);
+            Assert.Equal(true, vm.SelectAllState);
+
+            var failSecond = true;
+            ingestor.ReprocessHandler = (docId, progress, ct) =>
+            {
+                progress?.Report(new KnowledgeQaIngestProgress(IngestStage.Parsing, 20, "解析中"));
+                if (failSecond && docId == "doc2")
+                {
+                    throw new InvalidOperationException("boom");
+                }
+
+                return Task.FromResult(MakeDoc(docId, docId, "ready", docId == "doc1"));
+            };
+            dialog.ConfirmResults.Enqueue(true);
+            await vm.ReprocessSelectedCommand.ExecuteAsync(null);
+
+            Assert.Equal(new[] { "doc1", "doc2" }, ingestor.ReprocDocIds.OrderBy(id => id).ToArray());
+            Assert.False(vm.IsReprocessing);
+            Assert.Contains("成功 1 篇", vm.StatusMessage);
+            Assert.Contains("失败 1 篇", vm.StatusMessage);
+            Assert.Contains("文档二", vm.StatusMessage);
+            Assert.Equal(0, vm.SelectedCount);
+            Assert.All(vm.Documents, item => Assert.False(item.IsBusy));
         });
     }
 

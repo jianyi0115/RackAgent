@@ -373,6 +373,101 @@ public sealed class KnowledgeQaIngestionTests : IDisposable
     }
 
     [Fact]
+    public async Task Reprocess_ReadyDocument_ReusesDocIdentityAndRefreshesTree_KeepsArchiveAndEnabledState()
+    {
+        var pdfPath = Path.Combine(_fixtures, "reprocess.pdf");
+        File.WriteAllText(pdfPath, TestFixtures.CreateTextPdf(
+            "Pump zero calibration E102 procedure page one.",
+            "Daily maintenance steps page two."));
+        var treeJson = TwoPageTreeJson;
+        var failTree = false;
+        var client = TreeClient((_, _) =>
+        {
+            if (failTree)
+            {
+                throw new InvalidOperationException("tree model down");
+            }
+
+            return Task.FromResult(treeJson);
+        });
+        var engine = CreateEngine(client);
+        var ingestor = new KnowledgeQaIngestor(engine);
+        var imported = await ingestor.ImportAsync(
+            new KnowledgeQaImportRequest(pdfPath, "操作手册", "校准模块", "pdf", "1.0"), null);
+        var library = new KnowledgeQaLibrary(engine);
+        await library.SetEnabledAsync(imported.DocId, false);
+        var before = library.List().Single(doc => doc.DocId == imported.DocId);
+        var oldTree = engine.JsonRepository.GetTree(imported.DocId);
+
+        treeJson = """
+            {"roots":[{"title":"重新处理后的树","summary":"新摘要","locator":{"start":1,"end":2},"children":[]}]}
+            """;
+        var progress = new List<KnowledgeQaIngestProgress>();
+        var updated = await ingestor.ReprocessAsync(
+            imported.DocId,
+            new SyncProgress<KnowledgeQaIngestProgress>(progress.Add));
+
+        Assert.Equal(imported.DocId, updated.DocId);
+        Assert.Equal(imported.DocKey, updated.DocKey);
+        Assert.Equal("1.0", updated.Version);
+        Assert.Equal("校准模块", updated.ModuleName);
+        Assert.False(updated.IsEnabled);
+        Assert.True(updated.IsActive);
+        Assert.Equal(KnowledgeQaConstants.StatusReady, updated.Status);
+        Assert.Null(updated.Error);
+        Assert.Contains("新摘要", updated.Summary);
+        Assert.True(updated.IndexedAt >= before.IndexedAt);
+        Assert.Contains(progress, p => p.Stage == IngestStage.Ready && p.Percent == 100);
+
+        var docs = library.List();
+        var doc = Assert.Single(docs);
+        Assert.Equal(imported.DocId, doc.DocId);
+        Assert.False(doc.IsEnabled);
+        Assert.True(doc.IsActive);
+        Assert.Equal("重新处理后的树", engine.JsonRepository.GetTree(imported.DocId)!.Roots[0].Title);
+        Assert.NotEqual(oldTree!.Roots[0].Title, engine.JsonRepository.GetTree(imported.DocId)!.Roots[0].Title);
+        Assert.True(File.Exists(KnowledgeQaPaths.ToAbsolute(doc.SourceFile)));
+
+        // 重新处理失败时保留旧可用索引，不把原 ready 文档标成 failed
+        failTree = true;
+        await Assert.ThrowsAsync<InvalidOperationException>(() => ingestor.ReprocessAsync(imported.DocId, null));
+        var afterFailure = Assert.Single(library.List());
+        Assert.Equal(KnowledgeQaConstants.StatusReady, afterFailure.Status);
+        Assert.Null(afterFailure.Error);
+        Assert.True(afterFailure.IsActive);
+        Assert.Equal("重新处理后的树", engine.JsonRepository.GetTree(imported.DocId)!.Roots[0].Title);
+        Assert.DoesNotContain(Directory.EnumerateDirectories(KnowledgeQaPaths.StagingRoot),
+            dir => Path.GetFileName(dir).Contains("reprocess", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task Reprocess_ArchivedVersion_RemainsArchived()
+    {
+        var firstPath = Path.Combine(_fixtures, "archive-v1.pdf");
+        File.WriteAllText(firstPath, TestFixtures.CreateTextPdf(
+            "Pump zero calibration E102 procedure page one version one.",
+            "Daily maintenance steps page two version one."));
+        var secondPath = Path.Combine(_fixtures, "archive-v2.pdf");
+        File.WriteAllText(secondPath, TestFixtures.CreateTextPdf(
+            "Pump zero calibration E102 procedure page one version two.",
+            "Daily maintenance steps page two version two."));
+        var client = TreeClient((_, _) => Task.FromResult(TwoPageTreeJson));
+        var engine = CreateEngine(client);
+        var ingestor = new KnowledgeQaIngestor(engine);
+        var first = await ingestor.ImportAsync(
+            new KnowledgeQaImportRequest(firstPath, "操作手册", null, null, "1.0"), null);
+        var second = await ingestor.ImportAsync(
+            new KnowledgeQaImportRequest(secondPath, "操作手册", null, null, "2.0", ReplaceExistingVersion: true), null);
+
+        var reprocessed = await ingestor.ReprocessAsync(first.DocId, null);
+        Assert.False(reprocessed.IsActive);
+        Assert.Equal(KnowledgeQaConstants.StatusReady, reprocessed.Status);
+        var docs = new KnowledgeQaLibrary(engine).List();
+        Assert.False(docs.Single(d => d.DocId == first.DocId).IsActive);
+        Assert.True(docs.Single(d => d.DocId == second.DocId).IsActive);
+    }
+
+    [Fact]
     public async Task Import_ScannedPdf_FailsWithPageNumbers_AndNoReadyOrIndexResidue()
     {
         var pdfPath = Path.Combine(_fixtures, "scanned.pdf");
