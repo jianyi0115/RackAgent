@@ -75,6 +75,7 @@ public sealed class AgentConfigSnapshot
 {
     public AgentDebugMode Mode { get; set; }
     public bool KnowledgeQaEnabled { get; set; }
+    public string? KnowledgeQaMode { get; set; }
     public string? ModelDisplay { get; set; }
     public string? SystemPrompt { get; set; }
     public float RequestedTemperature { get; set; }

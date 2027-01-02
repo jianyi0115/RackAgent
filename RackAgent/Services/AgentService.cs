@@ -80,6 +80,12 @@ public sealed class AgentService : IAgentService
 
     public bool IsKnowledgeQaEnabled => _settings.KnowledgeQa.Enabled;
 
+    public string? KnowledgeQaMode => _settings.KnowledgeQa.Enabled
+        ? (string.IsNullOrWhiteSpace(_settings.KnowledgeQa.ApplicationMode)
+            ? KnowledgeQaOptions.ModeFixedPipeline
+            : _settings.KnowledgeQa.ApplicationMode)
+        : null;
+
     public bool IsDebugEnabled => AgentDebugModeHelper.IsEnabled(_settings.Debug);
 
     public string? LastDebugTraceId => _lastDebugTraceId;
@@ -386,6 +392,7 @@ public sealed class AgentService : IAgentService
         {
             Mode = mode,
             KnowledgeQaEnabled = _settings.KnowledgeQa.Enabled,
+            KnowledgeQaMode = KnowledgeQaMode,
             ModelDisplay = CurrentModel,
             SystemPrompt = _settings.SystemPrompt,
             RequestedTemperature = _settings.Temperature,

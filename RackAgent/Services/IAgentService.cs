@@ -10,6 +10,9 @@ public interface IAgentService
 
     bool IsKnowledgeQaEnabled { get; }
 
+    /// <summary>当前知识库应用模式 ID；未启用或未初始化时为空。</summary>
+    string? KnowledgeQaMode => null;
+
     /// <summary>当前是否开启开发者调试模式（设置开关或 RACKAGENT_DEBUG=1）。</summary>
     bool IsDebugEnabled => false;
 

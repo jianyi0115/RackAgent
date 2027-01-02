@@ -50,6 +50,19 @@ public static class KnowledgeQaPrompts
         你是知识库证据充分性评估助手。只输出严格 JSON，不要输出解释或 Markdown 代码块。
         """;
 
+    public const string ToolCallingGuidance = """
+        知识库工具使用提示：
+        1. 当问题涉及本地知识库文档、仪器说明、安装步骤、错误码或参数时，优先调用 knowledge_query 工具检索证据。
+        2. knowledge_query 返回的资料带有 [资料 n] 编号；使用其中的事实时，请在结论后标注对应编号，例如 [1]。
+        3. 若 knowledge_query 未检索到相关依据，不要编造参数、步骤或错误码；可以改写查询重试（在调用次数上限内）或明确说明知识库中没有足够依据。
+        4. 可以使用其他已配置的通用工具，但引用知识库资料时只使用 knowledge_query 返回的编号。
+        """;
+
+    public const string ToolResultMarker = "【知识库查询结果】";
+
+    public const string ToolHistoryPlaceholder =
+        "【知识库查询结果】原文已省略（仅保留来源引用元数据；如需证据请再次调用 knowledge_query）。";
+
     public const string CaptionPrompt =
         "用中文一句话简要描述图片中的关键界面、操作对象、参数或错误码，不超过 40 字。不要使用“这张图片显示”“图中可以看到”等冗余开头，不要推测操作后果，不要补造看不清的文字。";
 

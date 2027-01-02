@@ -88,5 +88,6 @@ public sealed class KnowledgeQaModeRegistry
         {
             new FixedPipelineQaMode(),
             new ConversationalQaMode(),
+            new ToolCallingQaMode(),
         });
 }

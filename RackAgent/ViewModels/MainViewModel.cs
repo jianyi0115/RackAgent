@@ -874,8 +874,18 @@ public partial class MainViewModel : ObservableObject
         var toolCount = enabledSets.Sum(set => set.Tools.Count);
         ToolCountText = $"工具集 {enabledSets.Count} · 工具 {toolCount}";
         IsKnowledgeQaVisible = _agentService.IsKnowledgeQaEnabled;
+        var qaModeLabel = _agentService.KnowledgeQaMode switch
+        {
+            "fixed_pipeline" => "固定流水线",
+            "conversational" => "多轮编排",
+            "tool_calling" => "通用工具调用",
+            _ => null,
+        };
+        var qaStateLabel = _agentService.IsRunning ? "检索中…" : "就绪";
         KnowledgeQaBadgeText = _agentService.IsKnowledgeQaEnabled
-            ? (_agentService.IsRunning ? "知识库问答 · 检索中…" : "知识库问答 · 就绪")
+            ? (qaModeLabel is null
+                ? $"知识库问答 · {qaStateLabel}"
+                : $"知识库问答 · {qaModeLabel} · {qaStateLabel}")
             : string.Empty;
         IsDebugVisible = _agentService.IsDebugEnabled;
     }

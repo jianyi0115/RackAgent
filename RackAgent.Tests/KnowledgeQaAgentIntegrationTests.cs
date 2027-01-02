@@ -1,5 +1,6 @@
 using System.ClientModel.Primitives;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using ChatCompletionOptions = OpenAI.Chat.ChatCompletionOptions;
 using Microsoft.Agents.AI;
@@ -46,7 +47,8 @@ public sealed class KnowledgeQaAgentIntegrationTests
             bool enableThinking = false,
             bool retrievalThinking = false,
             bool deepSeekProvider = false,
-            bool debug = false)
+            bool debug = false,
+            IChatClient? customClient = null)
         {
             _data = Path.Combine(_root, "data");
             Directory.CreateDirectory(_data);
@@ -63,7 +65,7 @@ public sealed class KnowledgeQaAgentIntegrationTests
             var byModel = retrievalClient is null
                 ? null
                 : new Dictionary<string, IChatClient>(StringComparer.OrdinalIgnoreCase) { ["deepseek-fast"] = retrievalClient };
-            ChatClientFactory = new FakeChatClientFactory(ChatClient, byModel);
+            ChatClientFactory = new FakeChatClientFactory(customClient ?? ChatClient, byModel);
             RuntimeFactory = new KnowledgeQaRuntimeFactory(Engine, NullLoggerFactory.Instance);
             ToolRegistry = new FakeToolRegistry(CreateTool());
             Confirmation = new FakeConfirmation();
@@ -289,6 +291,12 @@ public sealed class KnowledgeQaAgentIntegrationTests
 
     private static string JoinMessageTexts(IEnumerable<ChatMessage> messages) =>
         string.Join("\n", messages.Select(message => message.Text ?? string.Empty));
+
+    private static List<string> GetToolResultTexts(IEnumerable<ChatMessage> messages) =>
+        messages.SelectMany(message => message.Contents)
+            .OfType<FunctionResultContent>()
+            .Select(content => content.Result?.ToString() ?? string.Empty)
+            .ToList();
 
     private static int CountOccurrences(string text, string value)
     {
@@ -936,5 +944,153 @@ public sealed class KnowledgeQaAgentIntegrationTests
         var state = harness.AgentService.CurrentQaState!;
         Assert.Equal(2, state.RecentEvidenceRefs.Count);
         Assert.Equal(2, state.RecentDialogue.Count);
+    }
+
+    [Fact]
+    public async Task ToolCalling_MountsConfiguredAndKnowledgeTools_MergesSourcesAndSanitizesSession()
+    {
+        var client = new ToolCallingChatClient(new[] { "零点校准", "日常维护" });
+        using var harness = new Harness(customClient: client);
+        harness.Settings.KnowledgeQa.ApplicationMode = KnowledgeQaOptions.ModeToolCalling;
+        harness.Settings.KnowledgeQa.MaxKnowledgeToolCalls = 2;
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        Assert.True(harness.AgentService.IsAgentReady);
+
+        var events = await SendAsync(harness.AgentService, "怎么校准和日常维护？");
+
+        Assert.Equal(3, client.StreamingRequests.Count);
+        var options = client.StreamingOptions[0];
+        Assert.NotNull(options);
+        Assert.NotNull(options!.Tools);
+        Assert.Contains(options.Tools!, tool => tool.Name == "dummy_tool");
+        Assert.Contains(options.Tools!, tool => tool.Name == "knowledge_query");
+        Assert.Contains("普通模式系统提示词", options.Instructions ?? string.Empty);
+        Assert.Contains("knowledge_query", options.Instructions ?? string.Empty);
+        Assert.Contains("知识库工具使用提示", options.Instructions ?? string.Empty);
+
+        var sourceEvents = events.Where(e => e.Kind == AgentStreamEventKind.QaSources).ToList();
+        Assert.Equal(2, sourceEvents.Count);
+        Assert.Single(sourceEvents[0].Sources!);
+        var finalSources = sourceEvents[^1].Sources!;
+        Assert.Equal(2, finalSources.Count);
+        Assert.Equal(1, finalSources[0].Rank);
+        Assert.Equal(2, finalSources[1].Rank);
+        Assert.Contains("第一章 零点校准", finalSources[0].SectionPath);
+        Assert.Contains("第二章 日常维护", finalSources[1].SectionPath);
+
+        var answer = string.Concat(events.Where(e => e.Kind == AgentStreamEventKind.AssistantText).Select(e => e.Text));
+        Assert.Contains("final answer", answer);
+        Assert.Contains(events, e => e.Kind == AgentStreamEventKind.ToolCall && e.ToolName == "knowledge_query");
+
+        var sessionJson = await harness.AgentService.ExportSessionAsync();
+        Assert.NotNull(sessionJson);
+        Assert.DoesNotContain(SecretEvidence, sessionJson);
+        Assert.DoesNotContain("SENTINEL-B", sessionJson);
+        Assert.Contains("原文已省略", sessionJson);
+
+        // 第二次请求中模型看到的第一个知识库工具结果包含完整证据与引用编号
+        var secondRequestToolResults = GetToolResultTexts(client.StreamingRequests[1]);
+        Assert.Contains(secondRequestToolResults, text => text.Contains("[资料 1]", StringComparison.Ordinal));
+        Assert.Contains(secondRequestToolResults, text => text.Contains(SecretEvidence, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ToolCalling_EnforcesMaxKnowledgeToolCalls_AndHandlesZeroHitAsToolResult()
+    {
+        var client = new ToolCallingChatClient(new[] { "无关问题", "零点校准" });
+        using var harness = new Harness(customClient: client);
+        harness.Settings.KnowledgeQa.ApplicationMode = KnowledgeQaOptions.ModeToolCalling;
+        harness.Settings.KnowledgeQa.MaxKnowledgeToolCalls = 1;
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+
+        var events = await SendAsync(harness.AgentService, "随便问");
+
+        Assert.Equal(3, client.StreamingRequests.Count);
+        Assert.Equal(2, client.KnowledgeQueryInvocations);
+        Assert.DoesNotContain(events, e => e.Kind == AgentStreamEventKind.QaSources);
+        var secondRequest = GetToolResultTexts(client.StreamingRequests[1]);
+        Assert.Contains(secondRequest, text => text.Contains("未检索到相关依据", StringComparison.Ordinal));
+        var thirdRequest = GetToolResultTexts(client.StreamingRequests[2]);
+        Assert.Contains(thirdRequest, text => text.Contains("已达到本轮知识库查询次数上限", StringComparison.Ordinal));
+        var sessionJson = await harness.AgentService.ExportSessionAsync();
+        Assert.NotNull(sessionJson);
+    }
+
+    private sealed class ToolCallingChatClient : IChatClient
+    {
+        private readonly IReadOnlyList<string> _queries;
+        private int _streamingCalls;
+        private int _knowledgeQueryInvocations;
+
+        public ToolCallingChatClient(IReadOnlyList<string> queries)
+        {
+            _queries = queries;
+        }
+
+        public int KnowledgeQueryInvocations => _knowledgeQueryInvocations;
+
+        public List<List<ChatMessage>> StreamingRequests { get; } = new();
+
+        public List<ChatOptions?> StreamingOptions { get; } = new();
+
+        public Task<ChatResponse> GetResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            CancellationToken cancellationToken = default)
+        {
+            var list = messages.ToList();
+            var prompt = list.LastOrDefault()?.Text ?? string.Empty;
+            string response;
+            if (prompt.Contains("问题：无关问题", StringComparison.Ordinal))
+            {
+                response = """{"drillDown":[],"answerNodes":[],"reason":"无相关章节"}""";
+            }
+            else if (prompt.Contains("问题：日常维护", StringComparison.Ordinal))
+            {
+                response = prompt.Contains("\"nodeId\":\"n0003\"", StringComparison.Ordinal)
+                    ? """{"drillDown":[],"answerNodes":["n0003"],"reason":"命中日常维护"}"""
+                    : """{"drillDown":["n0001"],"answerNodes":[],"reason":"查看目录"}""";
+            }
+            else if (prompt.Contains("\"nodeId\":\"n0002\"", StringComparison.Ordinal))
+            {
+                response = """{"drillDown":[],"answerNodes":["n0002"],"reason":"命中零点校准"}""";
+            }
+            else
+            {
+                response = """{"drillDown":["n0001"],"answerNodes":[],"reason":"查看目录"}""";
+            }
+
+            return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, response)));
+        }
+
+        public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+            IEnumerable<ChatMessage> messages,
+            ChatOptions? options = null,
+            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            await Task.Yield();
+            var list = messages.ToList();
+            StreamingRequests.Add(list);
+            StreamingOptions.Add(options);
+            var call = Interlocked.Increment(ref _streamingCalls);
+            if (call <= _queries.Count)
+            {
+                Interlocked.Increment(ref _knowledgeQueryInvocations);
+                var functionCall = new FunctionCallContent(
+                    $"call-{call}",
+                    "knowledge_query",
+                    new Dictionary<string, object> { ["query"] = _queries[call - 1] });
+                yield return new ChatResponseUpdate(ChatRole.Assistant, new List<AIContent> { functionCall });
+                yield break;
+            }
+
+            yield return new ChatResponseUpdate(ChatRole.Assistant, "final answer [1]");
+        }
+
+        public object? GetService(Type serviceType, object? serviceKey = null) => null;
+
+        public void Dispose()
+        {
+        }
     }
 }

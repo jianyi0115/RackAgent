@@ -150,6 +150,9 @@ public sealed class KnowledgeQaRuntime
         }).ToList();
     }
 
+    public string FormatSourceForTool(QaSource source) =>
+        FormatInjectedText(source, GetImageMetadataMap(source.DocId));
+
     public static string FormatInjectedText(
         QaSource source,
         IReadOnlyDictionary<string, ImageMetadata>? imageMetadata = null)
