@@ -18,5 +18,6 @@
     <ProjectReference Include="..\RackAgent.KnowledgeQa\RackAgent.KnowledgeQa.csproj" />
     <ProjectReference Include="..\RackAgent.Markdown\RackAgent.Markdown.csproj" />
     <ProjectReference Include="..\RackAgent.Tools.Pdf\RackAgent.Tools.Pdf.csproj" />
+    <ProjectReference Include="..\RackAgent.Tools.Word\RackAgent.Tools.Word.csproj" />
   </ItemGroup>
 </Project>
