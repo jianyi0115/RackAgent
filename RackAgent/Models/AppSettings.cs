@@ -21,6 +21,8 @@ public sealed class AppSettings
 
     public KnowledgeQaOptions KnowledgeQa { get; set; } = new();
 
+    public AgentDebugOptions Debug { get; set; } = new();
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Provider { get; set; }
 
@@ -50,6 +52,7 @@ public sealed class AppSettings
             })
             .ToList(),
         KnowledgeQa = KnowledgeQa.Clone(),
+        Debug = Debug.Clone(),
         Provider = Provider,
         BaseUrl = BaseUrl,
         Model = Model,

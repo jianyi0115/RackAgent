@@ -104,6 +104,8 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
             return Task.CompletedTask;
         }
 
+        public Task ShowAgentDebugAsync(string? traceId = null) => Task.CompletedTask;
+
         public Task<bool> ConfirmToolCallAsync(string toolName, string argumentsSummary) => Task.FromResult(true);
 
         public void ShowError(string title, string message)
@@ -134,6 +136,8 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
         public bool IsRunning { get; private set; }
         public bool IsAgentReady => true;
         public bool IsKnowledgeQaEnabled { get; set; } = true;
+        public bool IsDebugEnabled { get; set; }
+        public string? LastDebugTraceId { get; set; }
         public string? LastError => null;
         public string? CurrentModel => "P / m";
         public string? CurrentProviderId => "p";

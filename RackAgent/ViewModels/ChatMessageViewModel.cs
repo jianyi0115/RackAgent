@@ -34,6 +34,13 @@ public partial class ChatMessageViewModel : ObservableObject
 
     public ObservableCollection<KnowledgeQaSource> Sources { get; } = new();
 
+    /// <summary>本轮内存调试 trace id；仅当前进程有效，不写入会话持久化。</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDebugTrace))]
+    private string? debugTraceId;
+
+    public bool HasDebugTrace => !string.IsNullOrEmpty(DebugTraceId);
+
     public ChatMessageViewModel(ChatMessageKind kind, string text, DateTimeOffset? timestamp = null)
     {
         Kind = kind;

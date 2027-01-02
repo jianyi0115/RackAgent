@@ -150,6 +150,9 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty]
     private string knowledgeQaBadgeText = string.Empty;
 
+    [ObservableProperty]
+    private bool isDebugVisible;
+
     public event EventHandler? ContentUpdated;
 
     /// <summary>
@@ -244,6 +247,7 @@ public partial class MainViewModel : ObservableObject
         InputText = string.Empty;
 
         EnsureConversation();
+        var turnStartIndex = Messages.Count;
 
         var cts = new CancellationTokenSource();
         _cts = cts;
@@ -323,6 +327,25 @@ public partial class MainViewModel : ObservableObject
             if (assistant.Text.Length == 0 && assistant.Sources.Count == 0)
             {
                 Messages.Remove(assistant);
+            }
+
+            var debugTraceId = _agentService.LastDebugTraceId;
+            if (!string.IsNullOrEmpty(debugTraceId))
+            {
+                if (Messages.Contains(assistant))
+                {
+                    assistant.DebugTraceId = debugTraceId;
+                }
+                else
+                {
+                    var target = Messages
+                        .Skip(Math.Min(turnStartIndex, Messages.Count))
+                        .LastOrDefault(message => message.Kind is ChatMessageKind.Error or ChatMessageKind.Assistant);
+                    if (target is not null)
+                    {
+                        target.DebugTraceId = debugTraceId;
+                    }
+                }
             }
 
             cts.Dispose();
@@ -548,6 +571,18 @@ public partial class MainViewModel : ObservableObject
     {
         await _dialogService.ShowSettingsAsync();
         RefreshStatus();
+    }
+
+    [RelayCommand]
+    private async Task OpenDebugAsync()
+    {
+        await _dialogService.ShowAgentDebugAsync();
+    }
+
+    [RelayCommand]
+    private async Task OpenDebugTraceAsync(string? traceId)
+    {
+        await _dialogService.ShowAgentDebugAsync(traceId);
     }
 
     /// <summary>
@@ -839,6 +874,7 @@ public partial class MainViewModel : ObservableObject
         KnowledgeQaBadgeText = _agentService.IsKnowledgeQaEnabled
             ? (_agentService.IsRunning ? "知识库问答 · 检索中…" : "知识库问答 · 就绪")
             : string.Empty;
+        IsDebugVisible = _agentService.IsDebugEnabled;
     }
 
     /// <summary>

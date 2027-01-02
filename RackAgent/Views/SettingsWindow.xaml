@@ -577,6 +577,48 @@
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>
+
+            <TabItem Header="调试">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="6,18,6,10">
+                    <StackPanel>
+                        <Grid Margin="0,0,0,10">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <ToggleButton Grid.Column="0"
+                                          Style="{StaticResource SwitchToggleStyle}"
+                                          IsChecked="{Binding DebugEnabled, Mode=TwoWay}"
+                                          VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="开启开发者调试模式" Margin="10,0,0,0"
+                                       VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold"
+                                       Foreground="#0F172A" />
+                        </Grid>
+                        <Border Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1"
+                                CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                            <TextBlock Text="调试模式会把用户输入、模型请求/回复、系统提示词、知识库证据文本与工具调用结果保存在本进程内存中；仅用于本地开发排查，请勿在涉密环境开启，导出前请确认内容。"
+                                       FontSize="12" Foreground="#991B1B" TextWrapping="Wrap" />
+                        </Border>
+
+                        <TextBlock Text="内存保留轮数（1–100）" Style="{StaticResource FieldRackelStyle}" />
+                        <TextBox Text="{Binding MaxTracesInMemory, UpdateSourceTrigger=PropertyChanged}"
+                                 Style="{StaticResource FieldInputStyle}" />
+
+                        <TextBlock Text="单字段文本上限（不少于 1000）" Style="{StaticResource FieldRackelStyle}" />
+                        <TextBox Text="{Binding MaxCapturedTextChars, UpdateSourceTrigger=PropertyChanged}"
+                                 Style="{StaticResource FieldInputStyle}" />
+                        <TextBlock Text="超出上限的文本会被截断并标记 truncated；保存设置后重建 Agent，下一轮生效。"
+                                   FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,-10,0,16" />
+
+                        <Button Content="打开调试窗口…" Padding="14,7" Background="#2563EB"
+                                Foreground="White" BorderThickness="0" Cursor="Hand"
+                                Command="{Binding OpenDebugWindowCommand}" />
+
+                        <TextBlock Text="调试数据仅保存在本进程内存，不写入知识库、会话文件或设置；应用退出即清空。高级参数 CaptureReasoning 可在 settings.json 的 Debug 节调整。"
+                                   FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,16,0,0" />
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
         </TabControl>
 
         <Border Grid.Row="1" Background="White" BorderBrush="#E2E8F0" BorderThickness="0,1,0,0" Padding="20,12">

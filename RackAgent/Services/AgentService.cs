@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
+using RackAgent.Diagnostics;
 using RackAgent.KnowledgeQa;
 using RackAgent.KnowledgeQa.Prompts;
 using RackAgent.KnowledgeQa.Retrieval;
@@ -13,6 +14,8 @@ public sealed class AgentService : IAgentService
 {
     private readonly IAgentFactory _factory;
     private readonly ILogger<AgentService> _logger;
+    private readonly AgentDebugStore _debugStore;
+    private readonly IToolSetRegistry? _toolRegistry;
 
     private AgentRuntime? _runtime;
     private AppSettings _settings = new();
@@ -20,12 +23,19 @@ public sealed class AgentService : IAgentService
     private bool _isRunning;
     private string? _lastError;
     private string? _lastSessionJson;
+    private string? _lastDebugTraceId;
     private readonly List<string> _recentUserInputs = new();
 
-    public AgentService(IAgentFactory factory, ILogger<AgentService> logger)
+    public AgentService(
+        IAgentFactory factory,
+        ILogger<AgentService> logger,
+        AgentDebugStore? debugStore = null,
+        IToolSetRegistry? toolRegistry = null)
     {
         _factory = factory;
         _logger = logger;
+        _debugStore = debugStore ?? new AgentDebugStore();
+        _toolRegistry = toolRegistry;
     }
 
     public event EventHandler? Changed;
@@ -69,6 +79,10 @@ public sealed class AgentService : IAgentService
 
     public bool IsKnowledgeQaEnabled => _settings.KnowledgeQa.Enabled;
 
+    public bool IsDebugEnabled => AgentDebugModeHelper.IsEnabled(_settings.Debug);
+
+    public string? LastDebugTraceId => _lastDebugTraceId;
+
     public string? LastError => _lastError;
 
     public bool IsRunning => _isRunning;
@@ -92,6 +106,7 @@ public sealed class AgentService : IAgentService
         }
 
         _settings = settings.Clone();
+        _debugStore.Configure(_settings.Debug);
         _runOptions = ModelCapabilities.Build(
             new ChatOptions
             {
@@ -206,16 +221,43 @@ public sealed class AgentService : IAgentService
 
     public async Task SendAsync(string input, IProgress<AgentStreamEvent> progress, CancellationToken cancellationToken)
     {
+        var debugEnabled = AgentDebugModeHelper.IsEnabled(_settings.Debug);
+        _lastDebugTraceId = null;
+        AgentDebugRecorder? recorder = null;
+
         var runtime = _runtime;
         if (runtime is null)
         {
-            progress.Report(new AgentStreamEvent(
-                AgentStreamEventKind.Error,
-                string.IsNullOrWhiteSpace(_lastError)
-                    ? "Agent 尚未就绪，请在设置中配置 API Key 与模型。"
-                    : _lastError));
+            var error = string.IsNullOrWhiteSpace(_lastError)
+                ? "Agent 尚未就绪，请在设置中配置 API Key 与模型。"
+                : _lastError!;
+            if (debugEnabled)
+            {
+                recorder = StartDebugTrace(input, AgentDebugMode.Normal);
+                recorder.AddEvent(new AgentEventTrace
+                {
+                    Kind = "Error",
+                    Text = error,
+                });
+                recorder.Finish(AgentDebugTraceStatus.Error, null, error);
+                _debugStore.Complete(recorder.Trace);
+                AgentDebugContext.Current = null;
+            }
+
+            progress.Report(new AgentStreamEvent(AgentStreamEventKind.Error, error));
             return;
         }
+
+        var debugMode = runtime.KnowledgeQa is not null ? AgentDebugMode.KnowledgeQa : AgentDebugMode.Normal;
+        if (debugEnabled)
+        {
+            recorder = StartDebugTrace(input, debugMode);
+            AgentDebugContext.Current = recorder;
+        }
+
+        var effectiveProgress = recorder is null
+            ? progress
+            : new DebugRecordingProgress(progress, recorder);
 
         _isRunning = true;
         RaiseChanged();
@@ -227,14 +269,19 @@ public sealed class AgentService : IAgentService
         {
             if (qa is not null)
             {
-                await SendKnowledgeQaAsync(runtime, qa, input, progress, runOptions, cancellationToken);
+                await SendKnowledgeQaAsync(runtime, qa, input, effectiveProgress, runOptions, cancellationToken);
                 return;
             }
 
-            await StreamAgentUpdatesAsync(runtime.Agent, runtime.Session, input, runOptions, progress, cancellationToken);
+            await StreamAgentUpdatesAsync(runtime.Agent, runtime.Session, input, runOptions, effectiveProgress, cancellationToken);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
+            if (recorder is not null)
+            {
+                recorder.Finish(AgentDebugTraceStatus.Cancelled, recorder.CurrentAssistantText, ex.Message);
+            }
+
             throw;
         }
         catch (Exception ex)
@@ -245,7 +292,7 @@ public sealed class AgentService : IAgentService
             }
 
             _logger.LogError(ex, "运行失败");
-            progress.Report(new AgentStreamEvent(AgentStreamEventKind.Error, ex.Message));
+            effectiveProgress.Report(new AgentStreamEvent(AgentStreamEventKind.Error, ex.Message));
         }
         finally
         {
@@ -254,9 +301,85 @@ public sealed class AgentService : IAgentService
                 qa.ClearEvidence();
             }
 
+            if (recorder is not null)
+            {
+                if (recorder.Trace.Status == AgentDebugTraceStatus.Running)
+                {
+                    if (recorder.IsZeroHit)
+                    {
+                        recorder.Finish(
+                            AgentDebugTraceStatus.ZeroHit,
+                            recorder.CurrentAssistantText,
+                            error: null);
+                    }
+                    else if (recorder.HasErrorEvent)
+                    {
+                        recorder.Finish(
+                            AgentDebugTraceStatus.Error,
+                            recorder.CurrentAssistantText,
+                            recorder.ErrorEventText);
+                    }
+                    else
+                    {
+                        recorder.Finish(
+                            AgentDebugTraceStatus.Completed,
+                            recorder.CurrentAssistantText,
+                            error: null);
+                    }
+                }
+
+                _debugStore.Complete(recorder.Trace);
+                AgentDebugContext.Current = null;
+            }
+
             _isRunning = false;
             RaiseChanged();
         }
+    }
+
+    private AgentDebugRecorder StartDebugTrace(string input, AgentDebugMode mode)
+    {
+        _debugStore.Configure(_settings.Debug);
+        var recorder = _debugStore.BeginTraceRecorder(
+            input,
+            mode,
+            BuildConfigSnapshot(mode),
+            _settings.Debug);
+        _lastDebugTraceId = recorder.TraceId;
+        return recorder;
+    }
+
+    private AgentConfigSnapshot BuildConfigSnapshot(AgentDebugMode mode)
+    {
+        var snapshot = new AgentConfigSnapshot
+        {
+            Mode = mode,
+            KnowledgeQaEnabled = _settings.KnowledgeQa.Enabled,
+            ModelDisplay = CurrentModel,
+            SystemPrompt = _settings.SystemPrompt,
+            RequestedTemperature = _settings.Temperature,
+            EffectiveTemperature = _runOptions.Temperature,
+            RequestedMaxOutputTokens = _settings.MaxOutputTokens,
+            EffectiveMaxOutputTokens = _runOptions.MaxOutputTokens,
+        };
+
+        if (_toolRegistry is not null)
+        {
+            foreach (var set in _toolRegistry.ToolSets)
+            {
+                snapshot.ConfiguredToolSets.Add(new ConfiguredToolSetTrace
+                {
+                    Id = set.Id,
+                    DisplayName = set.DisplayName,
+                    Enabled = set.Enabled,
+                    RequireConfirmation = set.RequireConfirmation,
+                    Status = set.Status.ToString(),
+                    ToolNames = set.Tools.Select(tool => tool.Name).ToList(),
+                });
+            }
+        }
+
+        return snapshot;
     }
 
     private async Task SendKnowledgeQaAsync(
@@ -298,6 +421,7 @@ public sealed class AgentService : IAgentService
         if (retrieval.Sources.Count == 0)
         {
             // 零命中确定性拒答：不调用生成模型、不调用任何工具
+            AgentDebugContext.Current?.MarkZeroHit();
             var libraryEmpty = !qa.HasAnyReadyDocument();
             progress.Report(new AgentStreamEvent(
                 AgentStreamEventKind.AssistantText,
@@ -368,6 +492,49 @@ public sealed class AgentService : IAgentService
     private void RaiseChanged()
     {
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>旁路记录 Agent 事件后再原样转发给 UI 进度回调。</summary>
+    private sealed class DebugRecordingProgress : IProgress<AgentStreamEvent>
+    {
+        private readonly IProgress<AgentStreamEvent> _inner;
+        private readonly AgentDebugRecorder _recorder;
+
+        public DebugRecordingProgress(IProgress<AgentStreamEvent> inner, AgentDebugRecorder recorder)
+        {
+            _inner = inner;
+            _recorder = recorder;
+        }
+
+        public void Report(AgentStreamEvent value)
+        {
+            try
+            {
+                var evt = new AgentEventTrace
+                {
+                    Timestamp = DateTimeOffset.Now,
+                    Kind = value.Kind.ToString(),
+                    Text = value.Text ?? string.Empty,
+                    ToolName = value.ToolName,
+                };
+
+                if (value.Kind == AgentStreamEventKind.QaSources && value.Sources is not null)
+                {
+                    evt.SourceSummaries = value.Sources
+                        .Select(source => $"[{source.Rank}] {source.DocTitle} · {source.SectionPath}")
+                        .ToList();
+                    evt.Text = $"{value.Sources.Count} 条来源";
+                }
+
+                _recorder.AddEvent(evt);
+            }
+            catch
+            {
+                // 调试记录失败不影响正常输出。
+            }
+
+            _inner.Report(value);
+        }
     }
 
     private static ModelConfig? ResolveSelectedModel(AppSettings settings)

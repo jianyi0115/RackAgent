@@ -60,6 +60,8 @@ public sealed class AgentFactory : IAgentFactory
 
         var rawChatClient = await factory.CreateAsync(provider, model, cancellationToken);
         var chatClient = new ThinkingChatClient(rawChatClient, provider, model, settings.EnableThinking);
+        var debugEnabled = AgentDebugModeHelper.IsEnabled(settings.Debug);
+        IChatClient effectiveClient = debugEnabled ? new RecordingChatClient(chatClient) : chatClient;
 
         if (settings.KnowledgeQa.Enabled)
         {
@@ -79,8 +81,13 @@ public sealed class AgentFactory : IAgentFactory
                 model,
                 factory,
                 cancellationToken);
+            if (debugEnabled)
+            {
+                navigationChatClient = new RecordingChatClient(navigationChatClient);
+            }
+
             var qaRuntime = await _qaRuntimeFactory.CreateAsync(
-                chatClient,
+                effectiveClient,
                 navigationChatClient,
                 captionClient,
                 settings,
@@ -111,12 +118,12 @@ public sealed class AgentFactory : IAgentFactory
                 AIContextProviders = new AIContextProvider[] { providerOptions },
             };
 
-            var qaAgent = chatClient.AsAIAgent(options);
+            var qaAgent = effectiveClient.AsAIAgent(options);
             var qaSession = await qaAgent.CreateSessionAsync(cancellationToken);
             return new AgentRuntime(qaAgent, qaSession, qaRuntime);
         }
 
-        _qaRuntimeFactory.ConfigureForNormalMode(chatClient, settings);
+        _qaRuntimeFactory.ConfigureForNormalMode(effectiveClient, settings);
 
         var tools = new List<AITool>();
         foreach (var set in _toolRegistry.ToolSets)
@@ -134,7 +141,7 @@ public sealed class AgentFactory : IAgentFactory
             }
         }
 
-        var agent = chatClient.AsAIAgent(
+        var agent = effectiveClient.AsAIAgent(
             name: "RackAgent",
             instructions: settings.SystemPrompt,
             tools: tools);

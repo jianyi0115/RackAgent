@@ -10,6 +10,12 @@ public interface IAgentService
 
     bool IsKnowledgeQaEnabled { get; }
 
+    /// <summary>当前是否开启开发者调试模式（设置开关或 RACKAGENT_DEBUG=1）。</summary>
+    bool IsDebugEnabled => false;
+
+    /// <summary>最近一轮产生内存调试 trace 的 id；调试关闭时为 null。</summary>
+    string? LastDebugTraceId => null;
+
     string? LastError { get; }
 
     string? CurrentModel { get; }

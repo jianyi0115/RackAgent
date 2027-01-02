@@ -54,6 +54,29 @@ public sealed class DialogService(IServiceProvider services) : IDialogService
         return Task.CompletedTask;
     }
 
+    public Task ShowAgentDebugAsync(string? traceId = null)
+    {
+        ShowAgentDebugCore(traceId);
+        return Task.CompletedTask;
+    }
+
+    private void ShowAgentDebugCore(string? traceId)
+    {
+        var viewModel = services.GetRequiredService<AgentDebugViewModel>();
+        viewModel.Load(traceId);
+
+        // 非模态打开：不阻塞主会话页面，也不阻塞仍处于打开状态的设置窗口（保留未保存设置）。
+        var activeWindow = Application.Current?.Windows.OfType<Window>().FirstOrDefault(w => w.IsActive);
+        var owner = activeWindow ?? Application.Current?.MainWindow;
+        var window = new AgentDebugWindow
+        {
+            DataContext = viewModel,
+            Owner = owner,
+        };
+        ApplyOwner(window);
+        window.Show();
+    }
+
     public async Task<bool> ConfirmToolCallAsync(string toolName, string argumentsSummary)
     {
         var dispatcher = Application.Current?.Dispatcher;

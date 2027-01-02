@@ -59,11 +59,13 @@ public partial class App : Application
         builder.Services.AddSingleton<IKnowledgeQaIngestor, KnowledgeQaIngestor>();
         builder.Services.AddSingleton<IKnowledgeQaLibrary, KnowledgeQaLibrary>();
         builder.Services.AddSingleton<IKnowledgeQaRetriever, KnowledgeQaRetriever>();
+        builder.Services.AddSingleton<AgentDebugStore>();
         builder.Services.AddSingleton<IAgentFactory, AgentFactory>();
         builder.Services.AddSingleton<IAgentService, AgentService>();
         builder.Services.AddSingleton<IDialogService, DialogService>();
         builder.Services.AddTransient<SettingsViewModel>();
         builder.Services.AddTransient<KnowledgeLibraryViewModel>();
+        builder.Services.AddTransient<AgentDebugViewModel>();
         builder.Services.AddSingleton<MainViewModel>();
         builder.Services.AddSingleton<MainWindow>();
 

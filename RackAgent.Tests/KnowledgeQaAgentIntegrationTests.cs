@@ -5,6 +5,7 @@ using ChatCompletionOptions = OpenAI.Chat.ChatCompletionOptions;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging.Abstractions;
+using RackAgent.Diagnostics;
 using RackAgent.KnowledgeQa;
 using RackAgent.KnowledgeQa.Ingestion;
 using RackAgent.KnowledgeQa.Prompts;
@@ -44,7 +45,8 @@ public sealed class KnowledgeQaAgentIntegrationTests
             FakeChatClient? retrievalClient = null,
             bool enableThinking = false,
             bool retrievalThinking = false,
-            bool deepSeekProvider = false)
+            bool deepSeekProvider = false,
+            bool debug = false)
         {
             _data = Path.Combine(_root, "data");
             Directory.CreateDirectory(_data);
@@ -72,14 +74,16 @@ public sealed class KnowledgeQaAgentIntegrationTests
                 RuntimeFactory,
                 NullLoggerFactory.Instance,
                 NullLogger<AgentFactory>.Instance);
-            AgentService = new AgentService(AgentFactory, NullLogger<AgentService>.Instance);
+            DebugStore = new AgentDebugStore();
+            AgentService = new AgentService(AgentFactory, NullLogger<AgentService>.Instance, DebugStore, ToolRegistry);
             Settings = CreateSettings(
                 reasoningModel,
                 recentTurns,
                 retrievalClient is not null,
                 enableThinking,
                 retrievalThinking,
-                deepSeekProvider);
+                deepSeekProvider,
+                debug);
         }
 
         public KnowledgeQaEngine Engine { get; }
@@ -98,6 +102,8 @@ public sealed class KnowledgeQaAgentIntegrationTests
 
         public AgentService AgentService { get; }
 
+        public AgentDebugStore DebugStore { get; }
+
         public AppSettings Settings { get; }
 
         private static AIFunction CreateTool() =>
@@ -109,7 +115,8 @@ public sealed class KnowledgeQaAgentIntegrationTests
             bool hasRetrievalModel = false,
             bool enableThinking = false,
             bool retrievalThinking = false,
-            bool deepSeekProvider = false)
+            bool deepSeekProvider = false,
+            bool debug = false)
         {
             var provider = new ModelProviderConfig
             {
@@ -132,6 +139,7 @@ public sealed class KnowledgeQaAgentIntegrationTests
                 Temperature = 0.5f,
                 MaxOutputTokens = 512,
                 EnableThinking = enableThinking,
+                Debug = new AgentDebugOptions { Enabled = debug },
                 KnowledgeQa = new KnowledgeQaOptions
                 {
                     Enabled = true,
@@ -648,5 +656,61 @@ public sealed class KnowledgeQaAgentIntegrationTests
         var navigationRaw = Assert.IsType<ChatCompletionOptions>(
             navigationOptions!.RawRepresentationFactory!(retrievalClient));
         Assert.Contains("\"thinking\":{\"type\":\"disabled\"}", ModelReaderWriter.Write(navigationRaw).ToString());
+    }
+
+    [Fact]
+    public async Task QaDebug_CapturesNavigationAndGeneration_MarksZeroHit()
+    {
+        using var harness = new Harness(debug: true);
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        Assert.True(harness.AgentService.IsAgentReady);
+
+        var events = await SendAsync(harness.AgentService, "零点校准");
+
+        Assert.Contains(events, e => e.Kind == AgentStreamEventKind.QaSources);
+        var traceId = harness.AgentService.LastDebugTraceId;
+        Assert.False(string.IsNullOrWhiteSpace(traceId));
+        var trace = harness.DebugStore.TryGet(traceId);
+        Assert.NotNull(trace);
+        Assert.Equal(AgentDebugMode.KnowledgeQa, trace!.Mode);
+        Assert.Equal(AgentDebugTraceStatus.Completed, trace.Status);
+        Assert.Equal("零点校准", trace.Input);
+        Assert.Contains("根据资料 [1]", trace.FinalOutput ?? string.Empty);
+        Assert.Equal(AgentDebugMode.KnowledgeQa, trace.Config.Mode);
+        Assert.True(trace.Config.KnowledgeQaEnabled);
+
+        var navigationCalls = trace.ModelCalls.Where(c => !c.Streaming).ToList();
+        var generationCalls = trace.ModelCalls.Where(c => c.Streaming).ToList();
+        Assert.Equal(2, navigationCalls.Count);
+        Assert.Single(generationCalls);
+        Assert.All(navigationCalls, call =>
+        {
+            Assert.Contains(call.Messages, message =>
+                (message.Text ?? string.Empty).Contains("候选节点", StringComparison.Ordinal));
+            Assert.NotEmpty(call.ResponseText);
+        });
+        Assert.Contains("drillDown", navigationCalls.Last().ResponseText);
+
+        var generation = generationCalls[0];
+        var generationText = string.Join("\n", generation.Messages.Select(message => message.Text ?? string.Empty));
+        Assert.Contains("[资料 1]", generationText);
+        Assert.Contains(SecretEvidence, generationText);
+        Assert.True(generation.Options.Tools.Count == 0);
+        Assert.NotNull(generation.Options.Instructions);
+
+        Assert.Contains(trace.Events, e => e.Kind == "AssistantText");
+        var qaSources = Assert.Single(trace.Events, e => e.Kind == "QaSources");
+        Assert.Contains(qaSources.SourceSummaries!, summary => summary.Contains("操作手册") && summary.Contains("零点校准"));
+        Assert.DoesNotContain(trace.Events, e => e.Kind == "Error");
+
+        // 零命中：不产生生成调用，状态 ZeroHit，无 QaSources
+        var zeroEvents = await SendAsync(harness.AgentService, "无关问题");
+        Assert.DoesNotContain(zeroEvents, e => e.Kind == AgentStreamEventKind.QaSources);
+        var zeroTrace = harness.DebugStore.TryGet(harness.AgentService.LastDebugTraceId);
+        Assert.NotNull(zeroTrace);
+        Assert.Equal(AgentDebugTraceStatus.ZeroHit, zeroTrace!.Status);
+        Assert.Equal(KnowledgeQaPrompts.NoEvidence, zeroTrace.FinalOutput);
+        Assert.DoesNotContain(zeroTrace.ModelCalls, call => call.Streaming);
+        Assert.DoesNotContain(zeroTrace.Events, e => e.Kind == "QaSources");
     }
 }

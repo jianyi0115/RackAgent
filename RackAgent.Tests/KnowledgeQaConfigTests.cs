@@ -424,6 +424,8 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         public bool IsRunning => false;
         public bool IsAgentReady { get; set; } = true;
         public bool IsKnowledgeQaEnabled { get; set; } = true;
+        public bool IsDebugEnabled { get; set; }
+        public string? LastDebugTraceId { get; set; }
         public string? LastError { get; set; }
         public string? CurrentModel => "p / m";
         public string? CurrentProviderId => "p";

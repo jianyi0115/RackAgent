@@ -1,0 +1,540 @@
+<Window x:Class="RackAgent.Views.AgentDebugWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:diag="clr-namespace:RackAgent.Diagnostics"
+        Title="Agent 调试"
+        Width="1180"
+        Height="800"
+        MinWidth="900"
+        MinHeight="600"
+        WindowStartupLocation="CenterOwner"
+        Background="#F8FAFC">
+    <Window.Resources>
+        <BooleanToVisibilityConverter x:Key="BoolToVisibility" />
+
+        <Style x:Key="ToolButtonStyle" TargetType="Button">
+            <Setter Property="Padding" Value="12,6" />
+            <Setter Property="Background" Value="#E2E8F0" />
+            <Setter Property="Foreground" Value="#0F172A" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+
+        <Style x:Key="PrimaryToolButtonStyle" TargetType="Button" BasedOn="{StaticResource ToolButtonStyle}">
+            <Setter Property="Background" Value="#2563EB" />
+            <Setter Property="Foreground" Value="White" />
+        </Style>
+
+        <Style x:Key="SectionLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#475569" />
+            <Setter Property="Margin" Value="0,10,0,4" />
+        </Style>
+
+        <Style x:Key="ReadOnlyTextStyle" TargetType="TextBox">
+            <Setter Property="IsReadOnly" Value="True" />
+            <Setter Property="AcceptsReturn" Value="True" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="VerticalScrollBarVisibility" Value="Auto" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Padding" Value="2" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="#0F172A" />
+        </Style>
+    </Window.Resources>
+
+    <Grid Margin="14,12,14,12">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal">
+            <Button Content="刷新" Style="{StaticResource ToolButtonStyle}"
+                    Command="{Binding RefreshCommand}" />
+            <Button Content="复制当前" Style="{StaticResource ToolButtonStyle}" Margin="8,0,0,0"
+                    Command="{Binding CopyCurrentCommand}" />
+            <Button Content="导出 JSON…" Style="{StaticResource ToolButtonStyle}" Margin="8,0,0,0"
+                    Command="{Binding ExportJsonCommand}" />
+            <Button Content="清空" Style="{StaticResource ToolButtonStyle}" Margin="8,0,0,0"
+                    Command="{Binding ClearCommand}" />
+            <Button Content="关闭" Style="{StaticResource PrimaryToolButtonStyle}" Margin="8,0,0,0"
+                    Click="Close_Click" />
+            <TextBlock Text="{Binding StatusMessage}" FontSize="12" Foreground="#64748B"
+                       VerticalAlignment="Center" Margin="16,0,0,0" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+
+        <Border Grid.Row="1" Background="#FEF2F2" BorderBrush="#FECACA" BorderThickness="1"
+                CornerRadius="8" Padding="10,7" Margin="0,10,0,10">
+            <TextBlock Text="提示：调试数据仅保存在本进程内存，包含问题/提示词/工具调用结果等敏感信息。"
+                       FontSize="12" Foreground="#991B1B" TextWrapping="Wrap" />
+        </Border>
+
+        <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="320" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- Trace 列表 -->
+            <Border Grid.Column="0" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8">
+                <Grid>
+                    <ListBox ItemsSource="{Binding Traces}"
+                             SelectedItem="{Binding SelectedTrace, Mode=TwoWay}"
+                             BorderThickness="0"
+                             Background="Transparent"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             HorizontalContentAlignment="Stretch">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <StackPanel Margin="4,4">
+                                    <TextBlock Text="{Binding Title}" FontSize="13" Foreground="#0F172A" />
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="#64748B"
+                                               TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                    <TextBlock Text="暂无调试 trace。开启调试模式后发送一轮消息即可看到记录。"
+                               FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap"
+                               HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Traces.Count}" Value="0">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                </Grid>
+            </Border>
+
+            <!-- 详情 -->
+            <Border Grid.Column="2" Background="White" BorderBrush="#E2E8F0" BorderThickness="1" CornerRadius="8">
+                <Grid>
+                    <TextBlock Text="请选择左侧的一条 trace 查看详情。"
+                               FontSize="13" Foreground="#94A3B8"
+                               HorizontalAlignment="Center" VerticalAlignment="Center">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasSelection}" Value="False">
+                                        <Setter Property="Visibility" Value="Visible" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+
+                    <Grid Margin="12,10,12,12">
+                        <Grid.Style>
+                            <Style TargetType="Grid">
+                                <Setter Property="Visibility" Value="Visible" />
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasSelection}" Value="False">
+                                        <Setter Property="Visibility" Value="Collapsed" />
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Grid.Style>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto" />
+                            <RowDefinition Height="*" />
+                        </Grid.RowDefinitions>
+
+                        <!-- 详情头部 -->
+                        <StackPanel Grid.Row="0" Margin="0,0,0,8">
+                            <TextBlock FontSize="14" FontWeight="SemiBold" Foreground="#0F172A">
+                                <Run Text="模式: " /><Run Text="{Binding SelectedTraceDetail.ModeText, Mode=OneWay}" />
+                                <Run Text=" | 状态: " /><Run Text="{Binding SelectedTraceDetail.StatusText, Mode=OneWay}" />
+                                <Run Text=" | 耗时: " /><Run Text="{Binding SelectedTraceDetail.DurationText, Mode=OneWay}" />
+                            </TextBlock>
+                            <TextBlock FontSize="12" Foreground="#475569" Margin="0,4,0,0">
+                                <Run Text="模型调用: " /><Run Text="{Binding SelectedTraceDetail.ModelCalls.Count, Mode=OneWay}" />
+                                <Run Text=" | 工具事件: " /><Run Text="{Binding SelectedTraceDetail.ToolEventCount, Mode=OneWay}" />
+                                <Run Text=" | 错误: " /><Run Text="{Binding SelectedTraceDetail.ErrorEventCount, Mode=OneWay}" />
+                                <Run Text=" | 时间: " /><Run Text="{Binding SelectedTraceDetail.StartedAtText, Mode=OneWay}" />
+                                <Run Text=" · " /><Run Text="{Binding SelectedTraceDetail.FinishedAtText, Mode=OneWay}" />
+                                <Run Text=" | 截断: " /><Run Text="{Binding SelectedTraceDetail.Truncated, Mode=OneWay}" />
+                            </TextBlock>
+                        </StackPanel>
+
+                        <TabControl Grid.Row="1" Background="Transparent" BorderThickness="0">
+                            <!-- 概览 -->
+                            <TabItem Header="概览">
+                                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="4,8,4,4">
+                                    <StackPanel>
+                                        <TextBlock Text="输入" Style="{StaticResource SectionLabelStyle}" />
+                                        <Border Background="#F8FAFC" CornerRadius="6" Padding="8">
+                                            <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                     Text="{Binding SelectedTraceDetail.Input, Mode=OneWay}" />
+                                        </Border>
+
+                                        <TextBlock Text="最终输出" Style="{StaticResource SectionLabelStyle}" />
+                                        <Border Background="#F8FAFC" CornerRadius="6" Padding="8">
+                                            <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                     Text="{Binding SelectedTraceDetail.FinalOutput, Mode=OneWay}" />
+                                        </Border>
+
+                                        <TextBlock Text="错误" Style="{StaticResource SectionLabelStyle}" />
+                                        <Border Background="#FEF2F2" CornerRadius="6" Padding="8">
+                                            <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                     Foreground="#991B1B"
+                                                     Text="{Binding SelectedTraceDetail.Error, Mode=OneWay}" />
+                                        </Border>
+
+                                        <TextBlock Text="运行配置快照" Style="{StaticResource SectionLabelStyle}" />
+                                        <Border Background="#F8FAFC" CornerRadius="6" Padding="10">
+                                            <StackPanel>
+                                                <TextBlock FontSize="12" Foreground="#334155">
+                                                    <Run Text="模型: " FontWeight="SemiBold" /><Run Text="{Binding SelectedTraceDetail.Config.ModelDisplay, Mode=OneWay}" />
+                                                </TextBlock>
+                                                <TextBlock FontSize="12" Foreground="#334155" Margin="0,4,0,0">
+                                                    <Run Text="Temperature（请求 / 实际）: " FontWeight="SemiBold" /><Run Text="{Binding SelectedTraceDetail.Config.TemperatureText, Mode=OneWay}" />
+                                                </TextBlock>
+                                                <TextBlock FontSize="12" Foreground="#334155" Margin="0,4,0,0">
+                                                    <Run Text="MaxOutputTokens（请求 / 实际）: " FontWeight="SemiBold" /><Run Text="{Binding SelectedTraceDetail.Config.MaxOutputTokensText, Mode=OneWay}" />
+                                                </TextBlock>
+                                                <TextBlock Text="知识库问答模式：未挂载通用工具"
+                                                           FontSize="12" Foreground="#B45309" Margin="0,6,0,0">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding SelectedTraceDetail.Config.Mode}"
+                                                                             Value="{x:Static diag:AgentDebugMode.KnowledgeQa}">
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
+                                                <TextBlock Text="SystemPrompt" FontSize="12" Foreground="#64748B" Margin="0,8,0,2" />
+                                                <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                         Text="{Binding SelectedTraceDetail.Config.SystemPrompt, Mode=OneWay}" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <TextBlock Text="工具集配置" Style="{StaticResource SectionLabelStyle}" />
+                                        <ItemsControl ItemsSource="{Binding SelectedTraceDetail.Config.ConfiguredToolSets}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border Background="#F8FAFC" CornerRadius="6" Padding="8" Margin="0,0,0,4">
+                                                        <StackPanel>
+                                                            <TextBlock FontSize="12" Foreground="#0F172A">
+                                                                <Run Text="{Binding DisplayNameOrId, Mode=OneWay}" FontWeight="SemiBold" />
+                                                                <Run Text="　" />
+                                                                <Run Text="{Binding FlagsText, Mode=OneWay}" Foreground="#64748B" />
+                                                            </TextBlock>
+                                                            <TextBlock Text="{Binding ToolNamesText}" FontSize="11"
+                                                                       Foreground="#64748B" TextWrapping="Wrap" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <TextBlock Text="事件时间线" Style="{StaticResource SectionLabelStyle}" />
+                                        <ItemsControl ItemsSource="{Binding SelectedTraceDetail.Events}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Border CornerRadius="6" Padding="8,5" Margin="0,0,0,4" Background="#F8FAFC">
+                                                        <Border.Style>
+                                                            <Style TargetType="Border">
+                                                                <Setter Property="Background" Value="#F8FAFC" />
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsToolEvent}" Value="True">
+                                                                        <Setter Property="Background" Value="#FEF3C7" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </Border.Style>
+                                                        <StackPanel>
+                                                            <TextBlock FontSize="11" Foreground="#64748B">
+                                                                <Run Text="{Binding TimeText, Mode=OneWay}" />
+                                                                <Run Text=" · " />
+                                                                <Run Text="{Binding Kind, Mode=OneWay}" FontWeight="SemiBold" />
+                                                                <Run Text="{Binding ToolName, Mode=OneWay}" />
+                                                            </TextBlock>
+                                                            <TextBlock Text="{Binding Text}" FontSize="12"
+                                                                       Foreground="#0F172A" TextWrapping="Wrap" MaxHeight="120">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding HasText}" Value="False">
+                                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                            <ItemsControl ItemsSource="{Binding SourceSummaries}" Margin="0,2,0,0">
+                                                                <ItemsControl.Style>
+                                                                    <Style TargetType="ItemsControl">
+                                                                        <Setter Property="Visibility" Value="Visible" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding HasSourceSummaries}" Value="False">
+                                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </ItemsControl.Style>
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate>
+                                                                        <TextBlock Text="{Binding}" FontSize="11" Foreground="#475569" TextWrapping="Wrap" />
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </ScrollViewer>
+                            </TabItem>
+
+                            <!-- 模型调用 -->
+                            <TabItem Header="模型调用">
+                                <Grid Margin="0,8,0,0">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="260" />
+                                        <ColumnDefinition Width="10" />
+                                        <ColumnDefinition Width="*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <ListBox Grid.Column="0"
+                                             ItemsSource="{Binding SelectedTraceDetail.ModelCalls}"
+                                             SelectedItem="{Binding SelectedModelCall, Mode=TwoWay}"
+                                             BorderBrush="#E2E8F0" BorderThickness="1"
+                                             HorizontalContentAlignment="Stretch">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate>
+                                                <StackPanel Margin="4,4">
+                                                    <TextBlock Text="{Binding Title}" FontSize="12" Foreground="#0F172A" />
+                                                    <TextBlock Text="{Binding StatsText}" FontSize="11" Foreground="#64748B" />
+                                                </StackPanel>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+
+                                    <Grid Grid.Column="2">
+                                        <TextBlock Text="请选择一次模型调用查看详情。"
+                                                   FontSize="12" Foreground="#94A3B8"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <TextBlock.Style>
+                                                <Style TargetType="TextBlock">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding HasModelCall}" Value="False">
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </TextBlock.Style>
+                                        </TextBlock>
+
+                                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                                                      Visibility="{Binding HasModelCall, Converter={StaticResource BoolToVisibility}}">
+                                            <StackPanel Margin="0,0,8,0">
+                                                <TextBlock Text="{Binding SelectedModelCall.Title}"
+                                                           FontSize="14" FontWeight="SemiBold" Foreground="#0F172A" />
+                                                <TextBlock Text="{Binding SelectedModelCall.StatsText}"
+                                                           FontSize="12" Foreground="#64748B" Margin="0,2,0,6" />
+
+                                                <TextBlock Text="实际请求 messages" Style="{StaticResource SectionLabelStyle}" />
+                                                <ItemsControl ItemsSource="{Binding SelectedModelCall.Messages}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border Background="#F8FAFC" BorderBrush="#E2E8F0" BorderThickness="1"
+                                                                    CornerRadius="6" Padding="8" Margin="0,0,0,6">
+                                                                <StackPanel>
+                                                                    <TextBlock Text="{Binding HeaderText}" FontSize="12"
+                                                                               FontWeight="SemiBold" Foreground="#334155" />
+                                                                    <TextBox Text="{Binding Text, Mode=OneWay}"
+                                                                             Margin="0,4,0,0">
+                                                                        <TextBox.Style>
+                                                                            <Style TargetType="TextBox" BasedOn="{StaticResource ReadOnlyTextStyle}">
+                                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding HasText}" Value="False">
+                                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </TextBox.Style>
+                                                                    </TextBox>
+                                                                    <ItemsControl ItemsSource="{Binding Contents}" Margin="0,4,0,0">
+                                                                        <ItemsControl.Style>
+                                                                            <Style TargetType="ItemsControl">
+                                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding HasContents}" Value="False">
+                                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </ItemsControl.Style>
+                                                                        <ItemsControl.ItemTemplate>
+                                                                            <DataTemplate>
+                                                                                <Border CornerRadius="4" Padding="6" Margin="0,0,0,4"
+                                                                                        Background="#FFFFFF">
+                                                                                    <Border.Style>
+                                                                                        <Style TargetType="Border">
+                                                                                            <Setter Property="Background" Value="#FFFFFF" />
+                                                                                            <Style.Triggers>
+                                                                                                <DataTrigger Binding="{Binding IsFunctionCall}" Value="True">
+                                                                                                    <Setter Property="Background" Value="#DBEAFE" />
+                                                                                                </DataTrigger>
+                                                                                                <DataTrigger Binding="{Binding IsFunctionResult}" Value="True">
+                                                                                                    <Setter Property="Background" Value="#DCFCE7" />
+                                                                                                </DataTrigger>
+                                                                                                <DataTrigger Binding="{Binding IsReasoning}" Value="True">
+                                                                                                    <Setter Property="Background" Value="#F3E8FF" />
+                                                                                                </DataTrigger>
+                                                                                                <DataTrigger Binding="{Binding IsData}" Value="True">
+                                                                                                    <Setter Property="Background" Value="#FEF3C7" />
+                                                                                                </DataTrigger>
+                                                                                            </Style.Triggers>
+                                                                                        </Style>
+                                                                                    </Border.Style>
+                                                                                    <StackPanel>
+                                                                                        <TextBlock Text="{Binding Summary}" FontSize="11"
+                                                                                                   FontWeight="SemiBold" Foreground="#334155" />
+                                                                                        <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                                                                 Text="{Binding Text, Mode=OneWay}"
+                                                                                                 Visibility="{Binding HasText, Converter={StaticResource BoolToVisibility}}" />
+                                                                                        <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                                                                 FontFamily="Consolas"
+                                                                                                 Text="{Binding ArgumentsJson, Mode=OneWay}"
+                                                                                                 Visibility="{Binding HasArguments, Converter={StaticResource BoolToVisibility}}" />
+                                                                                        <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                                                                 Text="{Binding ResultText, Mode=OneWay}"
+                                                                                                 Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}" />
+                                                                                        <TextBlock Text="{Binding MediaText}" FontSize="11" Foreground="#64748B"
+                                                                                                   Visibility="{Binding HasMedia, Converter={StaticResource BoolToVisibility}}" />
+                                                                                    </StackPanel>
+                                                                                </Border>
+                                                                            </DataTemplate>
+                                                                        </ItemsControl.ItemTemplate>
+                                                                    </ItemsControl>
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+
+                                                <TextBlock Text="ChatOptions" Style="{StaticResource SectionLabelStyle}" />
+                                                <Border Background="#F8FAFC" CornerRadius="6" Padding="8">
+                                                    <StackPanel>
+                                                        <TextBlock FontSize="12" Foreground="#334155">
+                                                            <Run Text="Temperature: " FontWeight="SemiBold" /><Run Text="{Binding SelectedModelCall.Options.Temperature, Mode=OneWay}" />
+                                                        </TextBlock>
+                                                        <TextBlock FontSize="12" Foreground="#334155" Margin="0,2,0,0">
+                                                            <Run Text="MaxOutputTokens: " FontWeight="SemiBold" /><Run Text="{Binding SelectedModelCall.Options.MaxOutputTokens, Mode=OneWay}" />
+                                                        </TextBlock>
+                                                        <TextBlock FontSize="12" Foreground="#334155" Margin="0,2,0,0">
+                                                            <Run Text="ResponseFormat: " FontWeight="SemiBold" /><Run Text="{Binding SelectedModelCall.Options.ResponseFormatType, Mode=OneWay}" />
+                                                        </TextBlock>
+                                                        <Expander Header="Instructions" Margin="0,6,0,0">
+                                                            <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                                     Text="{Binding SelectedModelCall.Options.Instructions, Mode=OneWay}"
+                                                                     MaxHeight="180" />
+                                                        </Expander>
+                                                        <TextBlock Text="Tools（QA 模式为 0 个）" FontSize="12" Foreground="#334155" Margin="0,6,0,2" />
+                                                        <ItemsControl ItemsSource="{Binding SelectedModelCall.Options.Tools}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <TextBlock FontSize="11" TextWrapping="Wrap" Margin="0,1,0,0">
+                                                                        <Run Text="{Binding Name, Mode=OneWay}" FontFamily="Consolas" FontWeight="SemiBold" />
+                                                                        <Run Text=" · " Foreground="#94A3B8" />
+                                                                        <Run Text="{Binding Description, Mode=OneWay}" Foreground="#64748B" />
+                                                                    </TextBlock>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <TextBlock Text="模型响应" Style="{StaticResource SectionLabelStyle}" />
+                                                <Border Background="#F8FAFC" CornerRadius="6" Padding="8">
+                                                    <StackPanel>
+                                                        <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                                 Text="{Binding SelectedModelCall.ResponseText, Mode=OneWay}"
+                                                                 Visibility="{Binding SelectedModelCall.HasResponseText, Converter={StaticResource BoolToVisibility}}" />
+                                                        <Expander Header="Reasoning" Margin="0,4,0,0"
+                                                                  Visibility="{Binding SelectedModelCall.HasReasoning, Converter={StaticResource BoolToVisibility}}">
+                                                            <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                                     Text="{Binding SelectedModelCall.ReasoningText, Mode=OneWay}" />
+                                                        </Expander>
+                                                        <ItemsControl ItemsSource="{Binding SelectedModelCall.ResponseContents}" Margin="0,4,0,0">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <Border CornerRadius="4" Padding="6" Margin="0,0,0,4">
+                                                                        <Border.Style>
+                                                                            <Style TargetType="Border">
+                                                                                <Setter Property="Background" Value="#FFFFFF" />
+                                                                                <Style.Triggers>
+                                                                                    <DataTrigger Binding="{Binding IsFunctionCall}" Value="True">
+                                                                                        <Setter Property="Background" Value="#DBEAFE" />
+                                                                                    </DataTrigger>
+                                                                                    <DataTrigger Binding="{Binding IsFunctionResult}" Value="True">
+                                                                                        <Setter Property="Background" Value="#DCFCE7" />
+                                                                                    </DataTrigger>
+                                                                                </Style.Triggers>
+                                                                            </Style>
+                                                                        </Border.Style>
+                                                                        <StackPanel>
+                                                                            <TextBlock Text="{Binding Summary}" FontSize="11" FontWeight="SemiBold" Foreground="#334155" />
+                                                                            <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                                                     Text="{Binding ArgumentsJson, Mode=OneWay}"
+                                                                                     Visibility="{Binding HasArguments, Converter={StaticResource BoolToVisibility}}" />
+                                                                            <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                                                                     Text="{Binding ResultText, Mode=OneWay}"
+                                                                                     Visibility="{Binding HasResult, Converter={StaticResource BoolToVisibility}}" />
+                                                                            <TextBlock Text="{Binding MediaText}" FontSize="11" Foreground="#64748B"
+                                                                                       Visibility="{Binding HasMedia, Converter={StaticResource BoolToVisibility}}" />
+                                                                        </StackPanel>
+                                                                    </Border>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                        <TextBlock Text="{Binding SelectedModelCall.Usage.Summary}"
+                                                                   FontSize="11" Foreground="#64748B" Margin="0,4,0,0" />
+                                                        <TextBlock FontSize="12" Foreground="#991B1B" TextWrapping="Wrap" Margin="0,4,0,0"
+                                                                   Text="{Binding SelectedModelCall.Error}"
+                                                                   Visibility="{Binding SelectedModelCall.HasError, Converter={StaticResource BoolToVisibility}}" />
+                                                    </StackPanel>
+                                                </Border>
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Grid>
+                            </TabItem>
+
+                            <!-- 原始 JSON -->
+                            <TabItem Header="原始 JSON">
+                                <TextBox Style="{StaticResource ReadOnlyTextStyle}"
+                                         FontFamily="Consolas"
+                                         Margin="0,8,0,0"
+                                         VerticalScrollBarVisibility="Auto"
+                                         HorizontalScrollBarVisibility="Auto"
+                                         TextWrapping="NoWrap"
+                                         Text="{Binding SelectedTraceJson, Mode=OneWay}" />
+                            </TabItem>
+                        </TabControl>
+                    </Grid>
+                </Grid>
+            </Border>
+        </Grid>
+    </Grid>
+</Window>

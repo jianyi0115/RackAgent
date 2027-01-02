@@ -23,6 +23,8 @@ public sealed class SettingsStore : ISettingsStore
         var defaults = _configuration.GetSection("RackAgent").Get<AppSettings>() ?? new AppSettings();
         defaults.KnowledgeQa ??= new KnowledgeQaOptions();
         defaults.KnowledgeQa.Normalize();
+        defaults.Debug ??= new AgentDebugOptions();
+        defaults.Debug.Normalize();
 
         AppSettings settings;
         try
@@ -38,6 +40,7 @@ public sealed class SettingsStore : ISettingsStore
                     loaded.ToolSets = NormalizeLegacyIds(loaded.ToolSets);
                     loaded.ToolSets = MergeToolSets(defaults.ToolSets, loaded.ToolSets);
                     EnsureKnowledgeQa(loaded, defaults, json);
+                    EnsureDebug(loaded, defaults, json);
                     if (!HasJsonProperty(json, "EnableThinking"))
                     {
                         loaded.EnableThinking = defaults.EnableThinking;
@@ -56,6 +59,7 @@ public sealed class SettingsStore : ISettingsStore
         settings = defaults;
         settings.ToolSets = defaults.ToolSets;
         settings.KnowledgeQa = defaults.KnowledgeQa.Clone();
+        settings.Debug = defaults.Debug.Clone();
         EnsureModels(settings, defaults);
         return settings;
     }
@@ -72,6 +76,20 @@ public sealed class SettingsStore : ISettingsStore
             ? loaded.KnowledgeQa
             : defaults.KnowledgeQa.Clone();
         loaded.KnowledgeQa.Normalize();
+    }
+
+    /// <summary>
+    /// 用户设置文件没有 Debug 节时继承 appsettings 的默认节（避免属性初始化器覆盖管理默认值），
+    /// 存在时做归一化容错。
+    /// </summary>
+    private static void EnsureDebug(AppSettings loaded, AppSettings defaults, string rawJson)
+    {
+        var hasSection = HasJsonProperty(rawJson, "Debug");
+
+        loaded.Debug = hasSection && loaded.Debug is not null
+            ? loaded.Debug
+            : defaults.Debug.Clone();
+        loaded.Debug.Normalize();
     }
 
     private static bool HasJsonProperty(string rawJson, string propertyName)
@@ -146,6 +164,8 @@ public sealed class SettingsStore : ISettingsStore
 
         settings.KnowledgeQa ??= new KnowledgeQaOptions();
         settings.KnowledgeQa.Normalize();
+        settings.Debug ??= new AgentDebugOptions();
+        settings.Debug.Normalize();
 
         settings.Provider = null;
         settings.BaseUrl = null;

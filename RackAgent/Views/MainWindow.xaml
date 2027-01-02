@@ -401,6 +401,11 @@
                                 Command="{Binding NewConversationCommand}"
                                 Style="{StaticResource CollapsedNewConversationButtonStyle}"
                                 Margin="0,0,8,0" />
+                        <Button Content="调试"
+                                Command="{Binding OpenDebugCommand}"
+                                Style="{StaticResource HeaderButtonStyle}"
+                                Margin="0,0,8,0"
+                                Visibility="{Binding IsDebugVisible, Converter={StaticResource BoolToVisibility}}" />
                         <Button Content="设置" Command="{Binding OpenSettingsCommand}" Style="{StaticResource PrimarySmallButtonStyle}" />
                     </StackPanel>
                 </Grid>
@@ -621,6 +626,19 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+
+                                        <Button Content="查看本轮调试"
+                                                Command="{Binding DataContext.OpenDebugTraceCommand, RelativeSource={RelativeSource AncestorType=Window}}"
+                                                CommandParameter="{Binding DebugTraceId}"
+                                                Visibility="{Binding HasDebugTrace, Converter={StaticResource BoolToVisibility}}"
+                                                HorizontalAlignment="Left"
+                                                Margin="0,8,0,0"
+                                                Padding="0"
+                                                Background="Transparent"
+                                                BorderThickness="0"
+                                                Foreground="#2563EB"
+                                                FontSize="11"
+                                                Cursor="Hand" />
                                     </StackPanel>
                                 </Border>
                             </StackPanel>

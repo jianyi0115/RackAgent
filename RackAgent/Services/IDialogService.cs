@@ -8,6 +8,9 @@ public interface IDialogService
 
     Task ShowKnowledgeLibraryAsync();
 
+    /// <summary>打开全局 Agent 调试窗口；<paramref name="traceId"/> 为空时选中最新一条。</summary>
+    Task ShowAgentDebugAsync(string? traceId = null) => Task.CompletedTask;
+
     Task<bool> ConfirmToolCallAsync(string toolName, string argumentsSummary);
 
     void ShowError(string title, string message);

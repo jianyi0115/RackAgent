@@ -24,6 +24,7 @@ public partial class SettingsViewModel : ObservableObject
     private readonly IDialogService? _dialogService;
     private readonly HashSet<string> _loadedProviderIds = new(StringComparer.OrdinalIgnoreCase);
     private KnowledgeQaOptions _knowledgeQa = new();
+    private AgentDebugOptions _debug = new();
 
     public SettingsViewModel(
         ISettingsStore settingsStore,
@@ -67,6 +68,15 @@ public partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     private string statusMessage = string.Empty;
+
+    [ObservableProperty]
+    private bool debugEnabled;
+
+    [ObservableProperty]
+    private int maxTracesInMemory;
+
+    [ObservableProperty]
+    private int maxCapturedTextChars;
 
     [ObservableProperty]
     private bool knowledgeQaEnabled;
@@ -120,6 +130,10 @@ public partial class SettingsViewModel : ObservableObject
         MaxOutputTokens = settings.MaxOutputTokens;
         EnableThinking = settings.EnableThinking;
         StatusMessage = string.Empty;
+        _debug = settings.Debug.Clone();
+        DebugEnabled = _debug.Enabled;
+        MaxTracesInMemory = _debug.MaxTracesInMemory;
+        MaxCapturedTextChars = _debug.MaxCapturedTextChars;
         _knowledgeQa = settings.KnowledgeQa.Clone();
         KnowledgeQaEnabled = _knowledgeQa.Enabled;
         KnowledgeQaStorageType = _knowledgeQa.StorageType;
@@ -380,6 +394,17 @@ public partial class SettingsViewModel : ObservableObject
             return;
         }
 
+        var debug = _debug.Clone();
+        debug.Enabled = DebugEnabled;
+        debug.MaxTracesInMemory = MaxTracesInMemory;
+        debug.MaxCapturedTextChars = MaxCapturedTextChars;
+        var debugError = debug.Validate();
+        if (debugError is not null)
+        {
+            StatusMessage = debugError;
+            return;
+        }
+
         foreach (var provider in Providers)
         {
             if (!string.IsNullOrWhiteSpace(provider.ApiKey))
@@ -446,10 +471,12 @@ public partial class SettingsViewModel : ObservableObject
                 })
                 .ToList(),
             KnowledgeQa = knowledgeQa,
+            Debug = debug,
         };
 
         _settingsStore.Save(settings);
         _knowledgeQa = knowledgeQa;
+        _debug = debug.Clone();
         KnowledgeQaStorageType = knowledgeQa.StorageType;
 
         foreach (var item in ToolSets)
@@ -467,6 +494,15 @@ public partial class SettingsViewModel : ObservableObject
 
         RefreshKnowledgeQaStatus();
         RequestClose?.Invoke(true);
+    }
+
+    [RelayCommand]
+    private async Task OpenDebugWindowAsync()
+    {
+        if (_dialogService is not null)
+        {
+            await _dialogService.ShowAgentDebugAsync();
+        }
     }
 
     [RelayCommand]
