@@ -13,6 +13,8 @@ namespace RackAgent.ViewModels;
 
 public sealed record KnowledgeStorageTypeOption(string Value, string Label);
 
+public sealed record KnowledgeQaModeOption(string Value, string Label, string Description);
+
 public partial class SettingsViewModel : ObservableObject
 {
     private readonly ISettingsStore _settingsStore;
@@ -91,6 +93,31 @@ public partial class SettingsViewModel : ObservableObject
         new KnowledgeStorageTypeOption(KnowledgeQaOptions.StorageSqlite, "sqlite（JSON + SQLite 索引）"),
         new KnowledgeStorageTypeOption(KnowledgeQaOptions.StorageSqliteBm25, "sqlite_bm25（JSON + SQLite + FTS5 BM25）"),
     };
+
+    public IReadOnlyList<KnowledgeQaModeOption> ApplicationModeOptions { get; } = new[]
+    {
+        new KnowledgeQaModeOption(
+            KnowledgeQaOptions.ModeFixedPipeline,
+            "固定流水线（当前）",
+            "单次检索并注入证据；零命中固定拒答，不挂载通用工具，证据约束严格。"),
+        new KnowledgeQaModeOption(
+            KnowledgeQaOptions.ModeConversational,
+            "多轮编排",
+            "支持多轮查询理解、证据复用、有界补充检索和澄清；不挂载通用工具，证据约束严格。"),
+        new KnowledgeQaModeOption(
+            KnowledgeQaOptions.ModeToolCalling,
+            "通用工具调用",
+            "挂载已启用通用工具，知识库查询作为一个只读工具；允许模型使用通用工具与模型知识，证据约束较弱。"),
+    };
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(KnowledgeQaModeDescription))]
+    private string knowledgeQaApplicationMode = KnowledgeQaOptions.ModeFixedPipeline;
+
+    public string KnowledgeQaModeDescription =>
+        ApplicationModeOptions.FirstOrDefault(option =>
+            string.Equals(option.Value, KnowledgeQaApplicationMode, StringComparison.OrdinalIgnoreCase))?.Description
+        ?? string.Empty;
 
     [ObservableProperty]
     private string knowledgeQaStorageType = KnowledgeQaOptions.StorageJson;
@@ -177,6 +204,9 @@ public partial class SettingsViewModel : ObservableObject
         MaxCapturedTextChars = _debug.MaxCapturedTextChars;
         _knowledgeQa = settings.KnowledgeQa.Clone();
         KnowledgeQaEnabled = _knowledgeQa.Enabled;
+        KnowledgeQaApplicationMode = string.IsNullOrWhiteSpace(_knowledgeQa.ApplicationMode)
+            ? KnowledgeQaOptions.ModeFixedPipeline
+            : _knowledgeQa.ApplicationMode;
         KnowledgeQaStorageType = _knowledgeQa.StorageType;
         KnowledgeQaTopKChapters = _knowledgeQa.TopKChapters;
         KnowledgeQaMaxCandidateDocs = _knowledgeQa.MaxCandidateDocs;
@@ -591,6 +621,7 @@ public partial class SettingsViewModel : ObservableObject
 
         var knowledgeQa = _knowledgeQa.Clone();
         knowledgeQa.Enabled = KnowledgeQaEnabled;
+        knowledgeQa.ApplicationMode = KnowledgeQaApplicationMode;
         knowledgeQa.StorageType = KnowledgeQaStorageType;
         knowledgeQa.RetrievalModel = UseDefaultRetrievalModel
             ? null
@@ -647,6 +678,7 @@ public partial class SettingsViewModel : ObservableObject
         _settingsStore.Save(settings);
         _knowledgeQa = knowledgeQa;
         _debug = debug.Clone();
+        KnowledgeQaApplicationMode = knowledgeQa.ApplicationMode;
         KnowledgeQaStorageType = knowledgeQa.StorageType;
         KnowledgeQaModuleFilter = knowledgeQa.ModuleFilter ?? string.Empty;
 

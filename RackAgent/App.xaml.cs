@@ -59,6 +59,8 @@ public partial class App : Application
         builder.Services.AddSingleton<IKnowledgeQaIngestor, KnowledgeQaIngestor>();
         builder.Services.AddSingleton<IKnowledgeQaLibrary, KnowledgeQaLibrary>();
         builder.Services.AddSingleton<IKnowledgeQaRetriever, KnowledgeQaRetriever>();
+        builder.Services.AddSingleton<IKnowledgeQaMode, FixedPipelineQaMode>();
+        builder.Services.AddSingleton<KnowledgeQaModeRegistry>();
         builder.Services.AddSingleton<AgentDebugStore>();
         builder.Services.AddSingleton<IAgentFactory, AgentFactory>();
         builder.Services.AddSingleton<IAgentService, AgentService>();

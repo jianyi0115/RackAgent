@@ -69,6 +69,51 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         Assert.NotNull(new KnowledgeQaOptions { MaxNodesPerLevel = 7 }.Validate());
         Assert.NotNull(new KnowledgeQaOptions { RecentTurns = 3 }.Validate());
         Assert.NotNull(new KnowledgeQaOptions { MinImageSide = 513 }.Validate());
+
+        var modeOptions = new KnowledgeQaOptions { ApplicationMode = "CONVERSATIONAL" };
+        modeOptions.Normalize();
+        Assert.Equal("conversational", modeOptions.ApplicationMode);
+        Assert.Null(modeOptions.Validate());
+
+        Assert.Null(new KnowledgeQaOptions { ApplicationMode = "fixed_pipeline" }.Validate());
+        Assert.Null(new KnowledgeQaOptions { ApplicationMode = "tool_calling" }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { ApplicationMode = "bogus" }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { ConversationHistoryTurns = 7 }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { MaxSupplementalRetrievalRounds = 4 }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { MaxKnowledgeToolCalls = 0 }.Validate());
+        Assert.NotNull(new KnowledgeQaOptions { MaxKnowledgeToolCalls = 9 }.Validate());
+    }
+
+    [Fact]
+    public void Clone_CopiesApplicationModeAndModeFields()
+    {
+        var original = new KnowledgeQaOptions
+        {
+            ApplicationMode = "conversational",
+            ConversationHistoryTurns = 5,
+            EnableQueryRewrite = false,
+            ReusePreviousEvidence = false,
+            MaxSupplementalRetrievalRounds = 2,
+            EnableClarification = false,
+            MaxKnowledgeToolCalls = 6,
+        };
+
+        var clone = original.Clone();
+        clone.ApplicationMode = "tool_calling";
+        clone.ConversationHistoryTurns = 1;
+        clone.EnableQueryRewrite = true;
+        clone.ReusePreviousEvidence = true;
+        clone.MaxSupplementalRetrievalRounds = 0;
+        clone.EnableClarification = true;
+        clone.MaxKnowledgeToolCalls = 2;
+
+        Assert.Equal("conversational", original.ApplicationMode);
+        Assert.Equal(5, original.ConversationHistoryTurns);
+        Assert.False(original.EnableQueryRewrite);
+        Assert.False(original.ReusePreviousEvidence);
+        Assert.Equal(2, original.MaxSupplementalRetrievalRounds);
+        Assert.False(original.EnableClarification);
+        Assert.Equal(6, original.MaxKnowledgeToolCalls);
     }
 
     [Fact]
@@ -128,6 +173,13 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         var settings = store.Load();
         Assert.False(settings.KnowledgeQa.Enabled);
         Assert.Equal("json", settings.KnowledgeQa.StorageType);
+        Assert.Equal("fixed_pipeline", settings.KnowledgeQa.ApplicationMode);
+        Assert.Equal(3, settings.KnowledgeQa.ConversationHistoryTurns);
+        Assert.True(settings.KnowledgeQa.EnableQueryRewrite);
+        Assert.True(settings.KnowledgeQa.ReusePreviousEvidence);
+        Assert.Equal(1, settings.KnowledgeQa.MaxSupplementalRetrievalRounds);
+        Assert.True(settings.KnowledgeQa.EnableClarification);
+        Assert.Equal(3, settings.KnowledgeQa.MaxKnowledgeToolCalls);
         Assert.Equal(4, settings.KnowledgeQa.TopKChapters);
         Assert.Equal(2, settings.KnowledgeQa.MaxCandidateDocs);
         Assert.Equal(80, settings.KnowledgeQa.MinImageSide);
@@ -252,6 +304,66 @@ public sealed class KnowledgeQaConfigTests : IDisposable
         await viewModel.SaveCommand.ExecuteAsync(null);
         Assert.True(closed);
         Assert.Equal("sqlite_bm25", store.Load().KnowledgeQa.StorageType);
+    }
+
+    [Fact]
+    public async Task SettingsViewModel_ApplicationMode_LoadSaveAndValidationBlocksInvalid()
+    {
+        var store = new SettingsStore(BuildConfiguration(), new FakeCredentialStore());
+        var initial = store.Load();
+        initial.KnowledgeQa.Enabled = true;
+        initial.KnowledgeQa.ApplicationMode = KnowledgeQaOptions.ModeConversational;
+        initial.KnowledgeQa.ConversationHistoryTurns = 5;
+        initial.KnowledgeQa.MaxSupplementalRetrievalRounds = 2;
+        initial.KnowledgeQa.MaxKnowledgeToolCalls = 6;
+        store.Save(initial);
+
+        var agentService = new FakeAgentService();
+        var viewModel = new SettingsViewModel(
+            store,
+            new FakeCredentialStore(),
+            new FakeToolSetRegistry(),
+            agentService,
+            new FakeModelCatalogService());
+        viewModel.Load();
+        Assert.Equal("conversational", viewModel.KnowledgeQaApplicationMode);
+        Assert.Equal(new[] { "fixed_pipeline", "conversational", "tool_calling" },
+            viewModel.ApplicationModeOptions.Select(option => option.Value).ToArray());
+
+        // 只改其他字段并保存，模式和模式字段都必须保留
+        viewModel.SystemPrompt = "changed";
+        bool? closed = null;
+        viewModel.RequestClose += result => closed = result;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.True(closed);
+        var saved = store.Load();
+        Assert.Equal("conversational", saved.KnowledgeQa.ApplicationMode);
+        Assert.Equal(5, saved.KnowledgeQa.ConversationHistoryTurns);
+        Assert.Equal(2, saved.KnowledgeQa.MaxSupplementalRetrievalRounds);
+        Assert.Equal(6, saved.KnowledgeQa.MaxKnowledgeToolCalls);
+
+        // 切换模式并保存
+        viewModel.KnowledgeQaApplicationMode = "tool_calling";
+        closed = null;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.True(closed);
+        Assert.Equal("tool_calling", store.Load().KnowledgeQa.ApplicationMode);
+        Assert.Equal(5, store.Load().KnowledgeQa.ConversationHistoryTurns);
+
+        // 非法模式不保存、不关窗、不应用设置
+        var invalid = store.Load();
+        invalid.KnowledgeQa.ApplicationMode = "bad_mode";
+        store.Save(invalid);
+        viewModel.Load();
+        viewModel.SystemPrompt = "should not save";
+        agentService.ApplyCount = 0;
+        var before = File.ReadAllText(store.SettingsFilePath);
+        closed = null;
+        await viewModel.SaveCommand.ExecuteAsync(null);
+        Assert.Null(closed);
+        Assert.Contains("应用模式", viewModel.StatusMessage);
+        Assert.Equal(before, File.ReadAllText(store.SettingsFilePath));
+        Assert.Equal(0, agentService.ApplyCount);
     }
 
     [Fact]

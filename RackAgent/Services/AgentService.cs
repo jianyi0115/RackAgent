@@ -1,4 +1,4 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 using Microsoft.Agents.AI;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -269,11 +269,30 @@ public sealed class AgentService : IAgentService
         {
             if (qa is not null)
             {
-                await SendKnowledgeQaAsync(runtime, qa, input, effectiveProgress, runOptions, cancellationToken);
+                var mode = runtime.QaMode
+                    ?? throw new InvalidOperationException("知识库应用模式尚未初始化。");
+                var modeContext = new KnowledgeQaTurnContext
+                {
+                    Runtime = runtime,
+                    Qa = qa,
+                    Settings = _settings,
+                    Options = _settings.KnowledgeQa.Clone(),
+                    Input = input,
+                    Progress = effectiveProgress,
+                    RunOptions = runOptions,
+                    RecentUserInputs = _recentUserInputs,
+                };
+                await mode.ExecuteTurnAsync(modeContext, cancellationToken);
                 return;
             }
 
-            await StreamAgentUpdatesAsync(runtime.Agent, runtime.Session, input, runOptions, effectiveProgress, cancellationToken);
+            await AgentStreamingHelper.StreamUpdatesAsync(
+                runtime.Agent,
+                runtime.Session,
+                input,
+                runOptions,
+                effectiveProgress,
+                cancellationToken);
         }
         catch (OperationCanceledException ex)
         {
@@ -380,113 +399,6 @@ public sealed class AgentService : IAgentService
         }
 
         return snapshot;
-    }
-
-    private async Task SendKnowledgeQaAsync(
-        AgentRuntime runtime,
-        KnowledgeQaRuntime qa,
-        string input,
-        IProgress<AgentStreamEvent> progress,
-        ChatClientAgentRunOptions runOptions,
-        CancellationToken cancellationToken)
-    {
-        progress.Report(new AgentStreamEvent(AgentStreamEventKind.Status, "正在检索知识库…"));
-
-        var query = QaQueryBuilder.Build(input, _recentUserInputs, qa.RecentTurns);
-        _recentUserInputs.Add(input);
-        if (_recentUserInputs.Count > 2)
-        {
-            _recentUserInputs.RemoveAt(0);
-        }
-
-        KnowledgeQaRetrieval retrieval;
-        try
-        {
-            retrieval = await qa.RetrieveAsync(query, cancellationToken);
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "知识库检索失败");
-            var message = ex is KnowledgeQaRetrievalException
-                ? ex.Message
-                : $"知识库检索失败：{ex.Message}";
-            progress.Report(new AgentStreamEvent(AgentStreamEventKind.Error, message));
-            return;
-        }
-
-        if (retrieval.Sources.Count == 0)
-        {
-            // 零命中确定性拒答：不调用生成模型、不调用任何工具
-            AgentDebugContext.Current?.MarkZeroHit();
-            var libraryEmpty = !qa.HasAnyReadyDocument();
-            progress.Report(new AgentStreamEvent(
-                AgentStreamEventKind.AssistantText,
-                KnowledgeQaPrompts.BuildNoEvidence(libraryEmpty)));
-            return;
-        }
-
-        progress.Report(new AgentStreamEvent(AgentStreamEventKind.Status, "正在生成回答…"));
-
-        // 来源（含图片元数据）在正文开始输出前就发给 UI，
-        // 这样流式渲染 Markdown 图片引用时能立即解析并显示图片，而不是等回答全部结束。
-        var displaySources = retrieval.Sources.Select(qa.ToDisplaySource).ToList();
-        progress.Report(new AgentStreamEvent(
-            AgentStreamEventKind.QaSources,
-            string.Empty,
-            null,
-            displaySources));
-
-        qa.SetEvidence(retrieval.Sources);
-        try
-        {
-            await StreamAgentUpdatesAsync(
-                runtime.Agent,
-                runtime.Session,
-                input,
-                runOptions,
-                progress,
-                cancellationToken);
-        }
-        finally
-        {
-            qa.ClearEvidence();
-        }
-    }
-
-    private static async Task StreamAgentUpdatesAsync(
-        AIAgent agent,
-        AgentSession session,
-        string input,
-        ChatClientAgentRunOptions runOptions,
-        IProgress<AgentStreamEvent> progress,
-        CancellationToken cancellationToken)
-    {
-        await foreach (var update in agent.RunStreamingAsync(input, session, runOptions, cancellationToken))
-        {
-            if (!string.IsNullOrEmpty(update.Text))
-            {
-                progress.Report(new AgentStreamEvent(AgentStreamEventKind.AssistantText, update.Text));
-            }
-
-            foreach (var content in update.Contents)
-            {
-                if (content is FunctionCallContent functionCall)
-                {
-                    progress.Report(new AgentStreamEvent(AgentStreamEventKind.ToolCall, string.Empty, functionCall.Name));
-                }
-                else if (content is FunctionResultContent functionResult)
-                {
-                    progress.Report(new AgentStreamEvent(
-                        AgentStreamEventKind.ToolResult,
-                        functionResult.Result?.ToString() ?? string.Empty,
-                        null));
-                }
-            }
-        }
     }
 
     private void RaiseChanged()

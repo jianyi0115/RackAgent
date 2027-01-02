@@ -498,10 +498,20 @@
                                        VerticalAlignment="Center" FontSize="14" FontWeight="SemiBold"
                                        Foreground="#0F172A" />
                         </Grid>
-                        <TextBlock Text="开启后所有对话按知识库证据回答；通用工具与通用系统提示词不生效。保存后重建 Agent，历史消息保留。"
+                        <TextBlock Text="开启后所有对话进入知识库应用模式；不同模式在检索方式、工具挂载和证据约束上有所不同。保存后重建 Agent，历史消息保留。"
                                    FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,16" />
 
                         <StackPanel Visibility="{Binding KnowledgeQaEnabled, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Text="应用模式" Style="{StaticResource FieldRackelStyle}" />
+                        <ComboBox ItemsSource="{Binding ApplicationModeOptions}"
+                                  DisplayMemberPath="Label"
+                                  SelectedValuePath="Value"
+                                  SelectedValue="{Binding KnowledgeQaApplicationMode, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                  Padding="6"
+                                  Margin="0,0,0,6" />
+                        <TextBlock Text="{Binding KnowledgeQaModeDescription}"
+                                   FontSize="12" Foreground="#64748B" TextWrapping="Wrap" Margin="0,0,0,16" />
+
                         <TextBlock Text="当前知识库状态" Style="{StaticResource FieldRackelStyle}" />
                         <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"
                                 CornerRadius="8" Padding="12" Margin="0,0,0,16">

@@ -12,6 +12,7 @@ public sealed class AgentFactory : IAgentFactory
     private readonly IToolSetRegistry _toolRegistry;
     private readonly IToolConfirmationService _confirmation;
     private readonly KnowledgeQaRuntimeFactory _qaRuntimeFactory;
+    private readonly KnowledgeQaModeRegistry _qaModeRegistry;
     private readonly ILoggerFactory _loggerFactory;
     private readonly ILogger<AgentFactory> _logger;
 
@@ -21,12 +22,14 @@ public sealed class AgentFactory : IAgentFactory
         IToolConfirmationService confirmation,
         KnowledgeQaRuntimeFactory qaRuntimeFactory,
         ILoggerFactory loggerFactory,
-        ILogger<AgentFactory> logger)
+        ILogger<AgentFactory> logger,
+        KnowledgeQaModeRegistry? qaModeRegistry = null)
     {
         _chatClientFactories = chatClientFactories;
         _toolRegistry = toolRegistry;
         _confirmation = confirmation;
         _qaRuntimeFactory = qaRuntimeFactory;
+        _qaModeRegistry = qaModeRegistry ?? KnowledgeQaModeRegistry.CreateDefault(loggerFactory);
         _loggerFactory = loggerFactory;
         _logger = logger;
     }
@@ -98,34 +101,18 @@ public sealed class AgentFactory : IAgentFactory
                 settings,
                 cancellationToken);
 
-            // 1.29.0：TextSearchProvider 注入本轮缓存；过滤式 ChatHistoryProvider 阻止证据进入 SessionJson
-            var providerOptions = new TextSearchProvider(
-                (_, _) => Task.FromResult(qaRuntime.GetInjectedResults()),
-                new TextSearchProviderOptions
-                {
-                    SearchTime = TextSearchProviderOptions.TextSearchBehavior.BeforeAIInvoke,
-                    RecentMessageMemoryLimit = 0,
-                    ContextPrompt = KnowledgeQaPrompts.ContextPrompt,
-                    CitationsPrompt = KnowledgeQaPrompts.CitationsPrompt,
-                },
-                _loggerFactory);
-
-            var history = new InMemoryChatHistoryProvider(new InMemoryChatHistoryProviderOptions
+            var mode = _qaModeRegistry.Resolve(qaOptions.ApplicationMode);
+            var modeContext = new KnowledgeQaModeBuildContext
             {
-                StorageInputRequestMessageFilter = QaHistoryFilters.RemoveInjectedContext,
-            });
-
-            var options = new ChatClientAgentOptions
-            {
-                Name = "RackAgent",
-                ChatOptions = new ChatOptions { Instructions = KnowledgeQaPrompts.Instructions },
-                ChatHistoryProvider = history,
-                AIContextProviders = new AIContextProvider[] { providerOptions },
+                Settings = settings,
+                Options = qaOptions,
+                GenerationClient = effectiveClient,
+                QaRuntime = qaRuntime,
+                ToolRegistry = _toolRegistry,
+                Confirmation = _confirmation,
+                LoggerFactory = _loggerFactory,
             };
-
-            var qaAgent = effectiveClient.AsAIAgent(options);
-            var qaSession = await qaAgent.CreateSessionAsync(cancellationToken);
-            return new AgentRuntime(qaAgent, qaSession, qaRuntime);
+            return await mode.CreateRuntimeAsync(modeContext, cancellationToken);
         }
 
         var normalCaptionClient = await TryCreateCaptionClientAsync(
