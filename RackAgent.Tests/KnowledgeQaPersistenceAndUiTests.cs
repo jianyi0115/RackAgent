@@ -284,6 +284,62 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
         });
     }
 
+    [Fact]
+    public void MainViewModel_ToolEventsWithEarlySources_StayBeforeAssistantAnswer()
+    {
+        RunWithInlineSyncContext(async () =>
+        {
+            var store = new ConversationStore();
+            var dialog = new FakeDialogService();
+            var agent = new FakeMainAgentService
+            {
+                SendHandler = (input, progress, _) =>
+                {
+                    progress.Report(new AgentStreamEvent(AgentStreamEventKind.ToolCall, string.Empty, "knowledge_query"));
+                    progress.Report(new AgentStreamEvent(
+                        AgentStreamEventKind.QaSources,
+                        string.Empty,
+                        null,
+                        new[]
+                        {
+                            new KnowledgeQaSource
+                            {
+                                Rank = 1,
+                                DocId = "doc1",
+                                NodeId = "n0002",
+                                DocTitle = "操作手册",
+                                SectionPath = "第一章 零点校准",
+                                LocatorKind = "page",
+                                LocatorStart = 1,
+                                LocatorEnd = 1,
+                            },
+                        }));
+                    progress.Report(new AgentStreamEvent(AgentStreamEventKind.ToolResult, "工具结果内容"));
+                    progress.Report(new AgentStreamEvent(AgentStreamEventKind.AssistantText, "最终回答 [1]"));
+                    return Task.CompletedTask;
+                },
+            };
+
+            var viewModel = CreateMainViewModel(agent, store, dialog);
+            await viewModel.InitializeAsync();
+            viewModel.InputText = "零点校准";
+            await viewModel.SendCommand.ExecuteAsync(null);
+
+            var toolCallIndex = viewModel.Messages.ToList().FindIndex(m =>
+                m.Kind == ChatMessageKind.Tool && m.Text?.Contains("调用工具") == true);
+            var toolResultIndex = viewModel.Messages.ToList().FindIndex(m =>
+                m.Kind == ChatMessageKind.Tool && m.Text?.Contains("工具结果") == true);
+            var assistantIndex = viewModel.Messages.ToList().FindIndex(m =>
+                m.Kind == ChatMessageKind.Assistant);
+            Assert.True(toolCallIndex >= 0);
+            Assert.True(toolResultIndex > toolCallIndex);
+            Assert.True(assistantIndex > toolResultIndex);
+            var assistant = viewModel.Messages[assistantIndex];
+            Assert.Equal("最终回答 [1]", assistant.Text);
+            Assert.Single(assistant.Sources);
+        });
+    }
+
     private sealed class FakeKnowledgeQaLibrary : IKnowledgeQaLibrary
     {
         public List<KnowledgeQaDocumentInfo> Documents { get; } = new();

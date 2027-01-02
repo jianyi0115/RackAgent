@@ -896,7 +896,9 @@ public partial class MainViewModel : ObservableObject
     /// </summary>
     private void AddBeforePendingAssistant(ChatMessageViewModel assistant, ChatMessageViewModel message)
     {
-        if (assistant.Text.Length == 0 && assistant.Sources.Count == 0)
+        // 只要助手正文还没开始输出，工具调用/结果和错误都应插在占位气泡之前；
+        // 来源卡片（QaSources）可能先于 ToolResult 到达，不能因为它而把工具消息追加到回答后面。
+        if (assistant.Text.Length == 0)
         {
             var index = Messages.IndexOf(assistant);
             if (index >= 0)
