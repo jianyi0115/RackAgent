@@ -55,32 +55,32 @@ public sealed class KnowledgeQaOptions
 
         if (TopKChapters is < 1 or > 5)
         {
-            return "TopKChapters 必须在 1 到 5 之间。";
+            return "最多引用章节数必须在 1 到 5 之间。";
         }
 
         if (MaxCandidateDocs is < 1 or > 5)
         {
-            return "MaxCandidateDocs 必须在 1 到 5 之间。";
+            return "最多候选文档数必须在 1 到 5 之间。";
         }
 
         if (MaxNavigationDepth is < 1 or > 6)
         {
-            return "MaxNavigationDepth 必须在 1 到 6 之间。";
+            return "最大导航深度必须在 1 到 6 之间。";
         }
 
         if (MaxNodesPerLevel is < 8 or > 64)
         {
-            return "MaxNodesPerLevel 必须在 8 到 64 之间。";
+            return "每层最多候选节点数必须在 8 到 64 之间。";
         }
 
         if (RecentTurns is < 0 or > 2)
         {
-            return "RecentTurns 必须在 0 到 2 之间。";
+            return "追问上下文轮数必须在 0 到 2 之间。";
         }
 
         if (MinImageSide is < 0 or > 512)
         {
-            return "MinImageSide 必须在 0 到 512 之间。";
+            return "最小图片边长必须在 0 到 512 之间。";
         }
 
         if (RetrievalModel is not null && RetrievalModel.IsEmpty)

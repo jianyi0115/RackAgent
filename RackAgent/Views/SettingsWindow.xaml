@@ -38,6 +38,21 @@
             <Setter Property="Margin" Value="0,0,0,4" />
         </Style>
 
+        <Style x:Key="ParamLabelStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="#334155" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+        </Style>
+
+        <Style x:Key="ParamHintStyle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="#64748B" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="LineHeight" Value="16" />
+            <Setter Property="Margin" Value="0,4,0,0" />
+        </Style>
+
         <Style x:Key="CardButtonStyle" TargetType="Button">
             <Setter Property="Padding" Value="12,5" />
             <Setter Property="Background" Value="#E2E8F0" />
@@ -631,10 +646,12 @@
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Text="检索与切块参数" Style="{StaticResource FieldRackelStyle}" />
+                        <TextBlock Text="检索参数" Style="{StaticResource FieldRackelStyle}" />
                         <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"
                                 CornerRadius="8" Padding="12" Margin="0,0,0,16">
                             <StackPanel>
+                                <TextBlock Style="{StaticResource ParamHintStyle}" Margin="0,0,0,12"
+                                           Text="控制知识库检索、目录树导航和引用数量。数值越大，召回范围越广，但耗时和模型上下文消耗也会增加。" />
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
@@ -646,59 +663,123 @@
                                         <RowDefinition Height="Auto" />
                                         <RowDefinition Height="Auto" />
                                     </Grid.RowDefinitions>
-                                    <StackPanel Grid.Row="0" Grid.Column="0">
-                                        <TextBlock Text="TopKChapters（1–5）" Style="{StaticResource CardRackelStyle}" />
+
+                                    <StackPanel Grid.Row="0" Grid.Column="0" Margin="0,0,0,16">
+                                        <TextBlock Style="{StaticResource ParamLabelStyle}">
+                                            <Run Text="最多引用章节数" /><Run Text="（1–5，默认 3）" Foreground="#94A3B8" FontWeight="Normal" />
+                                        </TextBlock>
                                         <TextBox Text="{Binding KnowledgeQaTopKChapters, UpdateSourceTrigger=PropertyChanged}"
-                                                 Style="{StaticResource FieldInputStyle}" />
+                                                 Style="{StaticResource FieldInputStyle}" Margin="0" />
+                                        <TextBlock Style="{StaticResource ParamHintStyle}"
+                                                   Text="每次回答最多选取的参考章节或片段数量。数值越大覆盖内容越多，但回答耗时和 Token 消耗也会更高。" />
                                     </StackPanel>
-                                    <StackPanel Grid.Row="0" Grid.Column="2">
-                                        <TextBlock Text="MaxCandidateDocs（1–5）" Style="{StaticResource CardRackelStyle}" />
+
+                                    <StackPanel Grid.Row="0" Grid.Column="2" Margin="0,0,0,16">
+                                        <TextBlock Style="{StaticResource ParamLabelStyle}">
+                                            <Run Text="最多候选文档数" /><Run Text="（1–5，默认 3）" Foreground="#94A3B8" FontWeight="Normal" />
+                                        </TextBlock>
                                         <TextBox Text="{Binding KnowledgeQaMaxCandidateDocs, UpdateSourceTrigger=PropertyChanged}"
-                                                 Style="{StaticResource FieldInputStyle}" />
+                                                 Style="{StaticResource FieldInputStyle}" Margin="0" />
+                                        <TextBlock Style="{StaticResource ParamHintStyle}"
+                                                   Text="检索阶段最多参与目录树导航的候选文档数量。使用 BM25 时，用于限制初筛返回的文档数。" />
                                     </StackPanel>
-                                    <StackPanel Grid.Row="1" Grid.Column="0">
-                                        <TextBlock Text="MaxNavigationDepth（1–6）" Style="{StaticResource CardRackelStyle}" />
+
+                                    <StackPanel Grid.Row="1" Grid.Column="0" Margin="0,0,0,16">
+                                        <TextBlock Style="{StaticResource ParamLabelStyle}">
+                                            <Run Text="最大导航深度" /><Run Text="（1–6，默认 4）" Foreground="#94A3B8" FontWeight="Normal" />
+                                        </TextBlock>
                                         <TextBox Text="{Binding KnowledgeQaMaxNavigationDepth, UpdateSourceTrigger=PropertyChanged}"
-                                                 Style="{StaticResource FieldInputStyle}" />
+                                                 Style="{StaticResource FieldInputStyle}" Margin="0" />
+                                        <TextBlock Style="{StaticResource ParamHintStyle}"
+                                                   Text="目录树最多向下导航的层数。数值越大越容易找到深层章节，但检索耗时也会增加。" />
                                     </StackPanel>
-                                    <StackPanel Grid.Row="1" Grid.Column="2">
-                                        <TextBlock Text="MaxNodesPerLevel（8–64）" Style="{StaticResource CardRackelStyle}" />
+
+                                    <StackPanel Grid.Row="1" Grid.Column="2" Margin="0,0,0,16">
+                                        <TextBlock Style="{StaticResource ParamLabelStyle}">
+                                            <Run Text="每层最多候选节点数" /><Run Text="（8–64，默认 24）" Foreground="#94A3B8" FontWeight="Normal" />
+                                        </TextBlock>
                                         <TextBox Text="{Binding KnowledgeQaMaxNodesPerLevel, UpdateSourceTrigger=PropertyChanged}"
-                                                 Style="{StaticResource FieldInputStyle}" />
+                                                 Style="{StaticResource FieldInputStyle}" Margin="0" />
+                                        <TextBlock Style="{StaticResource ParamHintStyle}"
+                                                   Text="每一层目录最多提供给检索模型的候选节点数量。数值越大越不容易漏检，但请求内容会更长。" />
                                     </StackPanel>
-                                    <StackPanel Grid.Row="2" Grid.Column="0">
-                                        <TextBlock Text="RecentTurns（0–2）" Style="{StaticResource CardRackelStyle}" />
+
+                                    <StackPanel Grid.Row="2" Grid.Column="0" Margin="0,0,0,4">
+                                        <TextBlock Style="{StaticResource ParamLabelStyle}">
+                                            <Run Text="追问上下文轮数" /><Run Text="（0–2，默认 0）" Foreground="#94A3B8" FontWeight="Normal" />
+                                        </TextBlock>
                                         <TextBox Text="{Binding KnowledgeQaRecentTurns, UpdateSourceTrigger=PropertyChanged}"
-                                                 Style="{StaticResource FieldInputStyle}" />
+                                                 Style="{StaticResource FieldInputStyle}" Margin="0" />
+                                        <TextBlock Style="{StaticResource ParamHintStyle}"
+                                                   Text="将最近几轮用户问题拼入检索条件，用于理解“它”“这个步骤”等指代。0 表示不使用历史问题。" />
                                     </StackPanel>
-                                    <StackPanel Grid.Row="2" Grid.Column="2">
-                                        <TextBlock Text="MinImageSide（0–512 像素）" Style="{StaticResource CardRackelStyle}" />
-                                        <TextBox Text="{Binding KnowledgeQaMinImageSide, UpdateSourceTrigger=PropertyChanged}"
-                                                 Style="{StaticResource FieldInputStyle}" />
+
+                                    <StackPanel Grid.Row="2" Grid.Column="2" Margin="0,0,0,4">
+                                        <TextBlock Style="{StaticResource ParamLabelStyle}">
+                                            <Run Text="模块过滤" /><Run Text="（留空表示全部模块）" Foreground="#94A3B8" FontWeight="Normal" />
+                                        </TextBlock>
+                                        <TextBox Text="{Binding KnowledgeQaModuleFilter, UpdateSourceTrigger=PropertyChanged}"
+                                                 Style="{StaticResource FieldInputStyle}" Margin="0" />
+                                        <TextBlock Style="{StaticResource ParamHintStyle}"
+                                                   Text="只检索模块名匹配的文档；留空表示检索全部模块。" />
                                     </StackPanel>
                                 </Grid>
-                                <Grid Margin="0,4,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <ToggleButton Grid.Column="0"
-                                                  Style="{StaticResource SwitchToggleStyle}"
-                                                  IsChecked="{Binding KnowledgeQaRenderPageImages, Mode=TwoWay}"
-                                                  VerticalAlignment="Center" />
-                                    <TextBlock Grid.Column="1" Text="RenderPageImages（逐页渲染页面图）" Margin="10,0,0,0"
-                                               VerticalAlignment="Center" FontSize="13" Foreground="#334155" />
-                                </Grid>
-                                <TextBlock Text="当前版本保留 RenderPageImages 配置项；开启后会记录警告并跳过页面渲染，不影响文本解析与内嵌图片。"
-                                           FontSize="11" Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,10" />
-                                <TextBlock Text="ModuleFilter（模块名称过滤，留空表示全部模块）" Style="{StaticResource CardRackelStyle}" />
-                                <TextBox Text="{Binding KnowledgeQaModuleFilter, UpdateSourceTrigger=PropertyChanged}"
-                                         Style="{StaticResource FieldInputStyle}"
-                                         Margin="0" />
                             </StackPanel>
                         </Border>
 
-                        <TextBlock Text="保存时会校验上述参数；图片描述仅在重新导入文档时生成。"
+                        <TextBlock Text="切块与图片处理" Style="{StaticResource FieldRackelStyle}" />
+                        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"
+                                CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="16" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Style="{StaticResource ParamLabelStyle}">
+                                        <Run Text="最小图片边长" /><Run Text="（0–512 像素，默认 80）" Foreground="#94A3B8" FontWeight="Normal" />
+                                    </TextBlock>
+                                    <TextBox Text="{Binding KnowledgeQaMinImageSide, UpdateSourceTrigger=PropertyChanged}"
+                                             Style="{StaticResource FieldInputStyle}" Margin="0" />
+                                    <TextBlock Style="{StaticResource ParamHintStyle}"
+                                               Text="导入文档时忽略小于该边长的图片，例如小图标、装饰图。修改后需要重新导入文档才会生效。" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2">
+                                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                                        <ToggleButton Style="{StaticResource SwitchToggleStyle}"
+                                                      IsChecked="{Binding KnowledgeQaRenderPageImages, Mode=TwoWay}"
+                                                      VerticalAlignment="Center" />
+                                        <TextBlock Text="逐页渲染页面图" Margin="10,0,0,0"
+                                                   VerticalAlignment="Center" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="#334155" />
+                                    </StackPanel>
+                                    <TextBlock Style="{StaticResource ParamHintStyle}" Margin="0,4,0,0"
+                                               Text="当前版本该选项只保留配置；开启后会记录警告并跳过页面渲染，不影响文本解析与内嵌图片。" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <TextBlock Text="切块规则（内置）" Style="{StaticResource FieldRackelStyle}" />
+                        <Border Background="White" BorderBrush="#E2E8F0" BorderThickness="1"
+                                CornerRadius="8" Padding="12" Margin="0,0,0,16">
+                            <StackPanel>
+                                <TextBlock Style="{StaticResource ParamHintStyle}" Margin="0,0,0,8"
+                                           Text="切块规则由系统内置，当前版本暂不支持在设置页修改。当前生效规则如下：" />
+                                <TextBlock Style="{StaticResource ParamHintStyle}" Margin="0,0,0,4"
+                                           Text="• 每个目录节点的原文生成一个父块，单个父块上限约 8000 字符。" />
+                                <TextBlock Style="{StaticResource ParamHintStyle}" Margin="0,0,0,4"
+                                           Text="• 子块目标长度约 300–600 字符，相邻子块保留约 10%–20% 重叠。" />
+                                <TextBlock Style="{StaticResource ParamHintStyle}" Margin="0,0,0,4"
+                                           Text="• 单次回答注入的参考资料总量上限约 12000 字符。" />
+                                <TextBlock Style="{StaticResource ParamHintStyle}" Margin="0,0,0,4"
+                                           Text="• 调整文档内容后，需要重新导入文档或重建索引才会生效。" />
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="保存时会校验以上参数；图片提取和图片描述相关参数修改后，需要重新导入文档才会生效。"
                                    FontSize="12" Foreground="#94A3B8" TextWrapping="Wrap" />
                         </StackPanel>
                     </StackPanel>
