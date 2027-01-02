@@ -186,6 +186,14 @@ public sealed record QaSource(
 
 public sealed record KnowledgeQaRetrieval(IReadOnlyList<QaSource> Sources, bool Degraded = false);
 
+/// <summary>检索请求约束：模式二补充检索、模式三知识库工具共用同一检索链路。</summary>
+public sealed record KnowledgeQaRetrievalRequest(
+    string Query,
+    IReadOnlyList<string>? DocIds = null,
+    string? ModuleFilter = null,
+    IReadOnlyList<string>? ExcludeNodeKeys = null,
+    int? TopK = null);
+
 public static class KnowledgeQaConstants
 {
     public const int SchemaVersion = 1;

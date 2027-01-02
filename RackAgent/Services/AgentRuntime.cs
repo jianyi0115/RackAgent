@@ -8,12 +8,14 @@ public sealed class AgentRuntime
         AIAgent agent,
         AgentSession session,
         KnowledgeQaRuntime? knowledgeQa = null,
-        IKnowledgeQaMode? qaMode = null)
+        IKnowledgeQaMode? qaMode = null,
+        InMemoryChatHistoryProvider? qaHistoryProvider = null)
     {
         Agent = agent;
         Session = session;
         KnowledgeQa = knowledgeQa;
         QaMode = qaMode;
+        QaHistoryProvider = qaHistoryProvider;
     }
 
     public AIAgent Agent { get; }
@@ -23,4 +25,6 @@ public sealed class AgentRuntime
     public KnowledgeQaRuntime? KnowledgeQa { get; }
 
     public IKnowledgeQaMode? QaMode { get; }
+
+    public InMemoryChatHistoryProvider? QaHistoryProvider { get; }
 }

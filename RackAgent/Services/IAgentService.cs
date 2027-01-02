@@ -43,5 +43,10 @@ public interface IAgentService
 
     Task SendAsync(string input, IProgress<AgentStreamEvent> progress, CancellationToken cancellationToken);
 
+    /// <summary>当前会话的知识库多轮状态（由模式二使用；其他模式可为空）。</summary>
+    ConversationQaState? CurrentQaState => null;
+
+    void LoadQaState(ConversationQaState? state) { }
+
     event EventHandler? Changed;
 }

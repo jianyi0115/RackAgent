@@ -225,6 +225,7 @@ public partial class MainViewModel : ObservableObject
             SelectConversationSilently(selected);
             SetActiveSafely(document.Id);
             await _agentService.SwitchConversationAsync(document.SessionJson);
+            _agentService.LoadQaState(document.QaState);
         }
         else
         {
@@ -625,6 +626,7 @@ public partial class MainViewModel : ObservableObject
             {
                 // ② 再切换 Agent 的会话状态。
                 await _agentService.SwitchConversationAsync(document.SessionJson);
+                _agentService.LoadQaState(document.QaState);
 
                 // ③ 最后替换消息集合。
                 ReplaceMessages(document);
@@ -745,6 +747,7 @@ public partial class MainViewModel : ObservableObject
             SessionJson = sessionJson,
             ProviderId = _agentService.CurrentProviderId,
             ModelId = _agentService.CurrentModelId,
+            QaState = _agentService.CurrentQaState?.Clone(),
         };
 
         foreach (var message in Messages)

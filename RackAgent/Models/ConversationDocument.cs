@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace RackAgent.Models;
 
 /// <summary>单个会话的完整内容（存在 <c>conversations/&lt;id&gt;.json</c>）。</summary>
@@ -15,4 +17,8 @@ public sealed class ConversationDocument
     public string? ProviderId { get; set; }
 
     public string? ModelId { get; set; }
+
+    /// <summary>知识库多轮编排状态；旧会话缺省为空。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ConversationQaState? QaState { get; set; }
 }

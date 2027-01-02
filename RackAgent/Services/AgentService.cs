@@ -25,6 +25,7 @@ public sealed class AgentService : IAgentService
     private string? _lastSessionJson;
     private string? _lastDebugTraceId;
     private readonly List<string> _recentUserInputs = new();
+    private ConversationQaState _qaState = new();
 
     public AgentService(
         IAgentFactory factory,
@@ -86,6 +87,13 @@ public sealed class AgentService : IAgentService
     public string? LastError => _lastError;
 
     public bool IsRunning => _isRunning;
+
+    public ConversationQaState? CurrentQaState => _qaState;
+
+    public void LoadQaState(ConversationQaState? state)
+    {
+        _qaState = state?.Clone() ?? new ConversationQaState();
+    }
 
     public async Task ApplySettingsAsync(AppSettings settings, CancellationToken cancellationToken = default)
     {
@@ -151,6 +159,7 @@ public sealed class AgentService : IAgentService
     public async Task ResetSessionAsync(CancellationToken cancellationToken = default)
     {
         _recentUserInputs.Clear();
+        _qaState = new ConversationQaState();
         _lastSessionJson = null;
         if (_runtime is not null)
         {
@@ -186,6 +195,7 @@ public sealed class AgentService : IAgentService
     public async Task RestoreSessionAsync(string? sessionJson, CancellationToken cancellationToken = default)
     {
         _recentUserInputs.Clear();
+        _qaState = new ConversationQaState();
         if (string.IsNullOrWhiteSpace(sessionJson) || _runtime is null)
         {
             _lastSessionJson = sessionJson;
@@ -214,6 +224,7 @@ public sealed class AgentService : IAgentService
     public Task SwitchConversationAsync(string? sessionJson, CancellationToken cancellationToken = default)
     {
         _recentUserInputs.Clear();
+        _qaState = new ConversationQaState();
         return string.IsNullOrWhiteSpace(sessionJson)
             ? ResetSessionAsync(cancellationToken)
             : RestoreSessionAsync(sessionJson, cancellationToken);
@@ -281,6 +292,7 @@ public sealed class AgentService : IAgentService
                     Progress = effectiveProgress,
                     RunOptions = runOptions,
                     RecentUserInputs = _recentUserInputs,
+                    QaState = _qaState,
                 };
                 await mode.ExecuteTurnAsync(modeContext, cancellationToken);
                 return;

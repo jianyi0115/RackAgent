@@ -16,11 +16,11 @@ public sealed class FixedPipelineQaMode : KnowledgeQaModeBase
         KnowledgeQaModeBuildContext context,
         CancellationToken cancellationToken)
     {
-        var (agent, session) = await CreateStrictQaAgentAsync(
+        var (agent, session, history) = await CreateStrictQaAgentAsync(
             context,
             KnowledgeQaPrompts.Instructions,
             cancellationToken).ConfigureAwait(false);
-        return new AgentRuntime(agent, session, context.QaRuntime, this);
+        return new AgentRuntime(agent, session, context.QaRuntime, this, history);
     }
 
     public override async Task<KnowledgeQaTurnResult> ExecuteTurnAsync(

@@ -43,6 +43,91 @@ public sealed class KnowledgeQaRuntime
         return await _retriever.RetrieveAsync(query, ct).ConfigureAwait(false);
     }
 
+    public async Task<KnowledgeQaRetrieval> RetrieveAsync(KnowledgeQaRetrievalRequest request, CancellationToken ct = default)
+    {
+        ClearEvidence();
+        return await _retriever.RetrieveAsync(request, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>按证据引用从当前知识库恢复父块；文档删除/禁用/归档或节点缺失时跳过。</summary>
+    public IReadOnlyList<QaSource> RehydrateEvidence(IReadOnlyList<EvidenceRef> refs)
+    {
+        if (refs.Count == 0)
+        {
+            return Array.Empty<QaSource>();
+        }
+
+        var catalog = _engine.CatalogStore.Read();
+        var docs = catalog.Documents
+            .Where(doc => string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase) &&
+                          doc.IsActive &&
+                          doc.IsEnabled)
+            .ToDictionary(doc => doc.DocId, StringComparer.Ordinal);
+        var repository = _engine.CreateReadRepository();
+        var results = new List<QaSource>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var reference in refs)
+        {
+            if (string.IsNullOrWhiteSpace(reference.DocId) || string.IsNullOrWhiteSpace(reference.NodeId) ||
+                !seen.Add(reference.DocId + "\u001f" + reference.NodeId) ||
+                !docs.TryGetValue(reference.DocId, out var doc))
+            {
+                continue;
+            }
+
+            Chunk? chunk;
+            try
+            {
+                chunk = repository.GetParentChunk(doc.DocId, reference.NodeId);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "恢复旧证据失败：{DocId}/{NodeId}", doc.DocId, reference.NodeId);
+                continue;
+            }
+
+            if (chunk is null || string.IsNullOrWhiteSpace(chunk.Text))
+            {
+                continue;
+            }
+
+            results.Add(new QaSource(
+                Rank: 0,
+                DocId: doc.DocId,
+                NodeId: reference.NodeId,
+                DocTitle: doc.Title,
+                DocVersion: doc.Version,
+                ModuleName: doc.ModuleName,
+                SectionPath: string.IsNullOrWhiteSpace(chunk.SectionPath) ? doc.Title : chunk.SectionPath,
+                LocatorKind: doc.LocatorKind,
+                LocatorStart: chunk.LocatorStart,
+                LocatorEnd: chunk.LocatorEnd,
+                Text: chunk.Text,
+                ImageIds: chunk.ImageIds.ToList(),
+                Reason: "复用上一轮证据"));
+        }
+
+        return results;
+    }
+
+    /// <summary>列出当前可参与问答的文档（用于模式二的文档列表类元请求）。</summary>
+    public IReadOnlyList<KnowledgeQaDocumentInfo> GetReadyDocuments()
+    {
+        try
+        {
+            return _engine.CatalogStore.Read().Documents
+                .Where(doc => string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase) &&
+                              doc.IsActive &&
+                              doc.IsEnabled)
+                .ToList();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "读取知识库文档列表失败");
+            return Array.Empty<KnowledgeQaDocumentInfo>();
+        }
+    }
+
     public void SetEvidence(IReadOnlyList<QaSource> sources)
     {
         _evidence = sources.ToList();

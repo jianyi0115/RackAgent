@@ -735,4 +735,206 @@ public sealed class KnowledgeQaAgentIntegrationTests
         Assert.DoesNotContain(zeroTrace.ModelCalls, call => call.Streaming);
         Assert.DoesNotContain(zeroTrace.Events, e => e.Kind == "QaSources");
     }
+
+    [Fact]
+    public async Task Conversational_SecondTurn_RewritesAndReusesEvidence_WithoutStoringEvidenceInSession()
+    {
+        var client = new FakeChatClient
+        {
+            ResponseHandler = (messages, _, _) =>
+            {
+                var prompt = messages.LastOrDefault()?.Text ?? string.Empty;
+                if (prompt.Contains("任务：根据对话和状态理解当前用户问题", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""
+                        {"resolvedQuery":"零点校准 第二步","intent":"follow_up","needsRetrieval":false,"reusePreviousEvidence":true,"topicShift":false,"constraints":{"docIds":[]},"clarificationQuestion":null}
+                        """);
+                }
+
+                if (prompt.Contains("任务：判断当前证据是否足以回答当前问题", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""{"sufficient":true,"missing":null,"supplementaryQueries":[],"targetDocId":null}""");
+                }
+
+                if (prompt.Contains("\"nodeId\":\"n0002\"", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""{"drillDown":[],"answerNodes":["n0002"],"reason":"命中零点校准"}""");
+                }
+
+                return Task.FromResult("""{"drillDown":["n0001"],"answerNodes":[],"reason":"查看目录"}""");
+            },
+            StreamingHandler = (messages, _, _) =>
+            {
+                var count = messages.Count;
+                return Task.FromResult(count > 0 ? "继续执行第二步 [1]" : "根据资料 [1]，先执行零点校准。");
+            },
+        };
+
+        using var harness = new Harness(defaultClient: client);
+        harness.Settings.KnowledgeQa.ApplicationMode = KnowledgeQaOptions.ModeConversational;
+        harness.Settings.KnowledgeQa.MaxSupplementalRetrievalRounds = 1;
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+        Assert.True(harness.AgentService.IsAgentReady);
+
+        var events1 = await SendAsync(harness.AgentService, "零点校准");
+        Assert.Contains(events1, e => e.Kind == AgentStreamEventKind.QaSources);
+        var state1 = harness.AgentService.CurrentQaState!;
+        Assert.Equal("Answered", state1.LastOutcome);
+        Assert.Single(state1.RecentEvidenceRefs);
+        Assert.Equal(2, state1.RecentDialogue.Count);
+
+        var navigationCallsBefore = client.ResponseRequests.Count(request =>
+            (request.LastOrDefault()?.Text ?? string.Empty).Contains("候选节点", StringComparison.Ordinal));
+
+        var events2 = await SendAsync(harness.AgentService, "第二步呢");
+        var sourceEvent = Assert.Single(events2, e => e.Kind == AgentStreamEventKind.QaSources);
+        Assert.Single(sourceEvent.Sources!);
+        Assert.Equal(1, sourceEvent.Sources![0].Rank);
+
+        var plannerRequests = client.ResponseRequests
+            .Where(request => (request.LastOrDefault()?.Text ?? string.Empty)
+                .Contains("任务：根据对话和状态理解当前用户问题", StringComparison.Ordinal))
+            .ToList();
+        var plannerPrompt = Assert.Single(plannerRequests).Last().Text ?? string.Empty;
+        Assert.Contains("零点校准", plannerPrompt);
+        Assert.Contains("第二步呢", plannerPrompt);
+        Assert.Equal(navigationCallsBefore, client.ResponseRequests.Count(request =>
+            (request.LastOrDefault()?.Text ?? string.Empty).Contains("候选节点", StringComparison.Ordinal)));
+
+        Assert.Equal(2, client.StreamingRequests.Count);
+        var secondStreaming = JoinMessageTexts(client.StreamingRequests[1]);
+        Assert.Contains(SecretEvidence, secondStreaming);
+        Assert.Equal(1, CountOccurrences(secondStreaming, SecretEvidence));
+        Assert.Contains("只能使用本轮提供的【参考资料】", client.StreamingOptions.Last()!.Instructions ?? string.Empty);
+        Assert.Contains("历史对话仅用于理解指代", client.StreamingOptions.Last()!.Instructions ?? string.Empty);
+
+        var state2 = harness.AgentService.CurrentQaState!;
+        Assert.Equal(4, state2.RecentDialogue.Count);
+        Assert.Single(state2.RecentEvidenceRefs);
+        var sessionJson = await harness.AgentService.ExportSessionAsync();
+        Assert.NotNull(sessionJson);
+        Assert.DoesNotContain(SecretEvidence, sessionJson);
+    }
+
+    [Fact]
+    public async Task Conversational_ZeroHit_RecordsStateAndEntersHistoryForNextPlanner()
+    {
+        var client = new FakeChatClient
+        {
+            ResponseHandler = (messages, _, _) =>
+            {
+                var prompt = messages.LastOrDefault()?.Text ?? string.Empty;
+                if (prompt.Contains("任务：根据对话和状态理解当前用户问题", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""
+                        {"resolvedQuery":"零点校准","intent":"follow_up","needsRetrieval":true,"reusePreviousEvidence":false,"topicShift":false,"constraints":{"docIds":[]},"clarificationQuestion":null}
+                        """);
+                }
+
+                if (prompt.Contains("任务：判断当前证据是否足以回答当前问题", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""{"sufficient":true,"missing":null,"supplementaryQueries":[],"targetDocId":null}""");
+                }
+
+                if (prompt.Contains("问题：无关问题", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""{"drillDown":[],"answerNodes":[],"reason":"无相关章节"}""");
+                }
+
+                if (prompt.Contains("\"nodeId\":\"n0002\"", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""{"drillDown":[],"answerNodes":["n0002"],"reason":"命中零点校准"}""");
+                }
+
+                return Task.FromResult("""{"drillDown":["n0001"],"answerNodes":[],"reason":"查看目录"}""");
+            },
+            StreamingHandler = (_, _, _) => Task.FromResult("根据资料 [1] 回答。"),
+        };
+
+        using var harness = new Harness(defaultClient: client);
+        harness.Settings.KnowledgeQa.ApplicationMode = KnowledgeQaOptions.ModeConversational;
+        harness.Settings.KnowledgeQa.MaxSupplementalRetrievalRounds = 1;
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+
+        var zeroEvents = await SendAsync(harness.AgentService, "无关问题");
+        Assert.DoesNotContain(zeroEvents, e => e.Kind == AgentStreamEventKind.QaSources);
+        var refusal = Assert.Single(zeroEvents, e => e.Kind == AgentStreamEventKind.AssistantText);
+        Assert.Equal(KnowledgeQaPrompts.NoEvidence, refusal.Text);
+        Assert.Empty(client.StreamingRequests);
+
+        var state = harness.AgentService.CurrentQaState!;
+        Assert.Equal("NoEvidence", state.LastOutcome);
+        Assert.Equal(2, state.RecentDialogue.Count);
+        var sessionAfterZero = await harness.AgentService.ExportSessionAsync();
+        Assert.Contains(KnowledgeQaPrompts.NoEvidence, sessionAfterZero);
+
+        var events2 = await SendAsync(harness.AgentService, "零点校准");
+        Assert.Contains(events2, e => e.Kind == AgentStreamEventKind.QaSources);
+        var plannerPrompt = client.ResponseRequests
+            .Select(request => request.LastOrDefault()?.Text ?? string.Empty)
+            .Single(prompt => prompt.Contains("任务：根据对话和状态理解当前用户问题", StringComparison.Ordinal));
+        Assert.Contains("无关问题", plannerPrompt);
+        Assert.Contains(KnowledgeQaPrompts.NoEvidence, plannerPrompt);
+        Assert.Equal(4, harness.AgentService.CurrentQaState!.RecentDialogue.Count);
+    }
+
+    [Fact]
+    public async Task Conversational_SupplementalRetrieval_RunsWithinConfiguredBoundAndMergesSources()
+    {
+        var evaluationCalls = 0;
+        var client = new FakeChatClient
+        {
+            ResponseHandler = (messages, _, _) =>
+            {
+                var prompt = messages.LastOrDefault()?.Text ?? string.Empty;
+                if (prompt.Contains("任务：判断当前证据是否足以回答当前问题", StringComparison.Ordinal))
+                {
+                    evaluationCalls++;
+                    return Task.FromResult("""
+                        {"sufficient":false,"missing":"缺少日常维护步骤","supplementaryQueries":["日常维护"],"targetDocId":null}
+                        """);
+                }
+
+                if (prompt.Contains("问题：日常维护", StringComparison.Ordinal) &&
+                    prompt.Contains("\"nodeId\":\"n0003\"", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""{"drillDown":[],"answerNodes":["n0003"],"reason":"补充命中日常维护"}""");
+                }
+
+                if (prompt.Contains("问题：日常维护", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""{"drillDown":["n0001"],"answerNodes":[],"reason":"补充检索先看目录"}""");
+                }
+
+                if (prompt.Contains("\"nodeId\":\"n0002\"", StringComparison.Ordinal))
+                {
+                    return Task.FromResult("""{"drillDown":[],"answerNodes":["n0002"],"reason":"命中零点校准"}""");
+                }
+
+                return Task.FromResult("""{"drillDown":["n0001"],"answerNodes":[],"reason":"查看目录"}""");
+            },
+            StreamingHandler = (_, _, _) => Task.FromResult("根据资料 [1][2] 回答。"),
+        };
+
+        using var harness = new Harness(defaultClient: client);
+        harness.Settings.KnowledgeQa.ApplicationMode = KnowledgeQaOptions.ModeConversational;
+        harness.Settings.KnowledgeQa.MaxSupplementalRetrievalRounds = 1;
+        await harness.AgentService.ApplySettingsAsync(harness.Settings);
+
+        var events = await SendAsync(harness.AgentService, "零点校准");
+
+        Assert.Equal(1, evaluationCalls);
+        Assert.Contains(events, e => e.Kind == AgentStreamEventKind.Status && e.Text.Contains("正在补充检索"));
+        var sourceEvent = Assert.Single(events, e => e.Kind == AgentStreamEventKind.QaSources);
+        Assert.Equal(2, sourceEvent.Sources!.Count);
+        Assert.Equal(1, sourceEvent.Sources[0].Rank);
+        Assert.Equal(2, sourceEvent.Sources[1].Rank);
+        var streaming = JoinMessageTexts(Assert.Single(client.StreamingRequests));
+        Assert.Contains(SecretEvidence, streaming);
+        Assert.Contains("SENTINEL-B", streaming);
+
+        var state = harness.AgentService.CurrentQaState!;
+        Assert.Equal(2, state.RecentEvidenceRefs.Count);
+        Assert.Equal(2, state.RecentDialogue.Count);
+    }
 }

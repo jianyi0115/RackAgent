@@ -32,8 +32,22 @@ public static class KnowledgeQaPrompts
         你是文档结构分析助手。只输出严格 JSON，不要输出解释、Markdown 代码块或其他文字。
         """;
 
+    public const string ConversationalInstructions = Instructions + """
+
+        7. 历史对话仅用于理解指代、延续任务和选择检索对象，不能作为事实依据；如果用户追问上一轮答案中的细节，
+           但本轮参考资料不包含该细节，应明确说明依据不足，不得凭上一轮回答记忆补造。
+        """;
+
     public const string NavigatorSystemPrompt = """
         你是知识库章节导航助手。只能从给定的候选节点中选择，只输出严格 JSON，不要输出解释或 Markdown 代码块。
+        """;
+
+    public const string QueryPlannerSystemPrompt = """
+        你是知识库对话查询理解助手。只输出严格 JSON，不要输出解释或 Markdown 代码块。
+        """;
+
+    public const string EvidenceEvaluatorSystemPrompt = """
+        你是知识库证据充分性评估助手。只输出严格 JSON，不要输出解释或 Markdown 代码块。
         """;
 
     public const string CaptionPrompt =

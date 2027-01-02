@@ -41,6 +41,7 @@ public sealed class KnowledgeQaTurnContext
     public required IProgress<AgentStreamEvent> Progress { get; init; }
     public required ChatClientAgentRunOptions RunOptions { get; init; }
     public required List<string> RecentUserInputs { get; init; }
+    public required ConversationQaState QaState { get; init; }
 }
 
 public interface IKnowledgeQaMode
@@ -86,5 +87,6 @@ public sealed class KnowledgeQaModeRegistry
         new(new IKnowledgeQaMode[]
         {
             new FixedPipelineQaMode(),
+            new ConversationalQaMode(),
         });
 }

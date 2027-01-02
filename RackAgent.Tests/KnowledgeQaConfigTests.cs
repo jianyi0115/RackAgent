@@ -85,6 +85,34 @@ public sealed class KnowledgeQaConfigTests : IDisposable
     }
 
     [Fact]
+    public void ConversationDocument_QaState_RoundTripsAndOldDocumentLoads()
+    {
+        var document = new ConversationDocument
+        {
+            Id = "conv1",
+            QaState = new ConversationQaState
+            {
+                ActiveTopic = "零点校准",
+                ActiveDocIds = { "doc1" },
+                RecentEvidenceRefs = { new EvidenceRef { DocId = "doc1", NodeId = "n0002", LastUsedTurn = 1 } },
+                RecentDialogue = { new QaDialogueEntry { Role = "user", Text = "零点校准" } },
+                LastOutcome = "Answered",
+            },
+        };
+        var json = JsonSerializer.Serialize(document);
+        var loaded = JsonSerializer.Deserialize<ConversationDocument>(json);
+        Assert.NotNull(loaded?.QaState);
+        Assert.Equal("零点校准", loaded!.QaState!.ActiveTopic);
+        Assert.Equal("n0002", Assert.Single(loaded.QaState.RecentEvidenceRefs).NodeId);
+        Assert.Equal("零点校准", Assert.Single(loaded.QaState.RecentDialogue).Text);
+        Assert.Equal("Answered", loaded.QaState.LastOutcome);
+
+        var legacy = JsonSerializer.Deserialize<ConversationDocument>("""{"Id":"old","Messages":[]}""");
+        Assert.NotNull(legacy);
+        Assert.Null(legacy!.QaState);
+    }
+
+    [Fact]
     public void Clone_CopiesApplicationModeAndModeFields()
     {
         var original = new KnowledgeQaOptions

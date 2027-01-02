@@ -7,6 +7,9 @@ namespace RackAgent.KnowledgeQa.Retrieval;
 public interface IKnowledgeQaRetriever
 {
     Task<KnowledgeQaRetrieval> RetrieveAsync(string query, CancellationToken ct = default);
+
+    Task<KnowledgeQaRetrieval> RetrieveAsync(KnowledgeQaRetrievalRequest request, CancellationToken ct = default) =>
+        RetrieveAsync(request.Query, ct);
 }
 
 public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
@@ -22,20 +25,34 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
         _logger = engine.Logger;
     }
 
-    public async Task<KnowledgeQaRetrieval> RetrieveAsync(string query, CancellationToken ct = default)
+    public Task<KnowledgeQaRetrieval> RetrieveAsync(string query, CancellationToken ct = default) =>
+        RetrieveAsync(new KnowledgeQaRetrievalRequest(query), ct);
+
+    public async Task<KnowledgeQaRetrieval> RetrieveAsync(KnowledgeQaRetrievalRequest request, CancellationToken ct = default)
     {
         var totalStopwatch = Stopwatch.StartNew();
+        var query = request.Query;
         var options = _engine.Options.Clone();
         var chatClient = _engine.NavigationChatClient ?? _engine.ChatClient
             ?? throw new KnowledgeQaRetrievalException("知识库检索失败：尚未配置默认模型，请先在设置中选择。");
-        var moduleFilter = string.IsNullOrWhiteSpace(options.ModuleFilter) ? null : options.ModuleFilter.Trim();
+        var moduleFilter = !string.IsNullOrWhiteSpace(options.ModuleFilter)
+            ? options.ModuleFilter.Trim()
+            : string.IsNullOrWhiteSpace(request.ModuleFilter) ? null : request.ModuleFilter.Trim();
         var storageType = (options.StorageType ?? string.Empty).Trim().ToLowerInvariant();
+        var topK = Math.Clamp(request.TopK ?? options.TopKChapters, 1, 5);
+        var docIdFilter = request.DocIds is { Count: > 0 }
+            ? new HashSet<string>(request.DocIds.Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()), StringComparer.OrdinalIgnoreCase)
+            : null;
+        var excludeNodeKeys = request.ExcludeNodeKeys is { Count: > 0 }
+            ? new HashSet<string>(request.ExcludeNodeKeys, StringComparer.Ordinal)
+            : null;
 
         var catalog = _engine.CatalogStore.Read();
         var allowed = catalog.Documents
             .Where(doc => string.Equals(doc.Status, KnowledgeQaConstants.StatusReady, StringComparison.OrdinalIgnoreCase) &&
                           doc.IsActive &&
                           doc.IsEnabled)
+            .Where(doc => docIdFilter is null || docIdFilter.Contains(doc.DocId))
             .Where(doc => moduleFilter is null ||
                           string.Equals((doc.ModuleName ?? string.Empty).Trim(), moduleFilter, StringComparison.OrdinalIgnoreCase))
             .ToList();
@@ -132,7 +149,7 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
         // 同一次检索内共享缓存仓储：并行导航和最终父块读取复用同一份树/父块数据。
         var repository = new CachingKnowledgeQaRepository(_engine.CreateReadRepository(), _logger);
         var navigator = new TreeNavigator(chatClient, repository, _engine.Tokenizer, _logger);
-        var outcomes = await NavigateCandidatesAsync(candidates, query, options, repository, navigator, ct)
+        var outcomes = await NavigateCandidatesAsync(candidates, query, options, topK, repository, navigator, ct)
             .ConfigureAwait(false);
 
         var candidatesSources = new List<QaSource>();
@@ -152,6 +169,11 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
             foreach (var hit in navigation.Hits)
             {
                 var key = doc.DocId + "\u001f" + hit.NodeId;
+                if (excludeNodeKeys is not null && excludeNodeKeys.Contains(key))
+                {
+                    continue;
+                }
+
                 if (!seen.Add(key))
                 {
                     continue;
@@ -195,7 +217,7 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
         var totalChars = 0;
         foreach (var candidate in candidatesSources)
         {
-            if (sources.Count >= options.TopKChapters)
+            if (sources.Count >= topK)
             {
                 break;
             }
@@ -233,6 +255,7 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
         List<KnowledgeQaDocumentInfo> candidates,
         string query,
         KnowledgeQaEngineOptions options,
+        int topK,
         IKnowledgeQaRepository repository,
         TreeNavigator navigator,
         CancellationToken ct)
@@ -286,7 +309,7 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
                         tree,
                         options.MaxNavigationDepth,
                         options.MaxNodesPerLevel,
-                        options.TopKChapters,
+                        topK,
                         linkedCt).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)

@@ -6,7 +6,7 @@ namespace RackAgent.Services;
 
 internal static class AgentStreamingHelper
 {
-    public static async Task StreamUpdatesAsync(
+    public static async Task<string> StreamUpdatesAsync(
         AIAgent agent,
         AgentSession session,
         string input,
@@ -14,10 +14,12 @@ internal static class AgentStreamingHelper
         IProgress<AgentStreamEvent> progress,
         CancellationToken cancellationToken)
     {
+        var text = new System.Text.StringBuilder();
         await foreach (var update in agent.RunStreamingAsync(input, session, runOptions, cancellationToken))
         {
             if (!string.IsNullOrEmpty(update.Text))
             {
+                text.Append(update.Text);
                 progress.Report(new AgentStreamEvent(AgentStreamEventKind.AssistantText, update.Text));
             }
 
@@ -36,5 +38,7 @@ internal static class AgentStreamingHelper
                 }
             }
         }
+
+        return text.ToString();
     }
 }

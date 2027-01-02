@@ -19,7 +19,7 @@ public abstract class KnowledgeQaModeBase : IKnowledgeQaMode
         KnowledgeQaTurnContext context,
         CancellationToken cancellationToken);
 
-    protected static async Task<(AIAgent Agent, AgentSession Session)> CreateStrictQaAgentAsync(
+    protected static async Task<(AIAgent Agent, AgentSession Session, InMemoryChatHistoryProvider HistoryProvider)> CreateStrictQaAgentAsync(
         KnowledgeQaModeBuildContext context,
         string instructions,
         CancellationToken cancellationToken)
@@ -51,7 +51,34 @@ public abstract class KnowledgeQaModeBase : IKnowledgeQaMode
 
         var agent = context.GenerationClient.AsAIAgent(options);
         var session = await agent.CreateSessionAsync(cancellationToken);
-        return (agent, session);
+        return (agent, session, history);
+    }
+
+    protected static void AppendHistoryTurn(
+        AgentRuntime runtime,
+        string userText,
+        string assistantText)
+    {
+        var history = runtime.QaHistoryProvider;
+        if (history is null)
+        {
+            return;
+        }
+
+        try
+        {
+            var messages = history.GetMessages(runtime.Session) ?? new List<ChatMessage>();
+            var next = new List<ChatMessage>(messages)
+            {
+                new(ChatRole.User, userText),
+                new(ChatRole.Assistant, assistantText),
+            };
+            history.SetMessages(runtime.Session, next);
+        }
+        catch
+        {
+            // 历史追加失败不影响当前轮输出。
+        }
     }
 
     protected static void EmitSources(

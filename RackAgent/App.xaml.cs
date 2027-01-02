@@ -60,6 +60,7 @@ public partial class App : Application
         builder.Services.AddSingleton<IKnowledgeQaLibrary, KnowledgeQaLibrary>();
         builder.Services.AddSingleton<IKnowledgeQaRetriever, KnowledgeQaRetriever>();
         builder.Services.AddSingleton<IKnowledgeQaMode, FixedPipelineQaMode>();
+        builder.Services.AddSingleton<IKnowledgeQaMode, ConversationalQaMode>();
         builder.Services.AddSingleton<KnowledgeQaModeRegistry>();
         builder.Services.AddSingleton<AgentDebugStore>();
         builder.Services.AddSingleton<IAgentFactory, AgentFactory>();
