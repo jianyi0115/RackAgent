@@ -3,9 +3,13 @@ using System.IO;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text.Json;
+using ICSharpCode.AvalonEdit.Document;
+using ICSharpCode.AvalonEdit.Highlighting;
+using ICSharpCode.AvalonEdit.Highlighting.Xshd;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
+using RackAgent.Controls;
 using RackAgent.Diagnostics;
 using RackAgent.KnowledgeQa;
 using RackAgent.Models;
@@ -408,6 +412,62 @@ public sealed class AgentDebugTests : IDisposable
             var window = new AgentDebugWindow { DataContext = viewModel };
             Assert.NotNull(window.Content);
         });
+    }
+
+    [Fact]
+    public void JsonViewer_FoldingStrategyAndEmbeddedHighlightingAreValid()
+    {
+        var document = new TextDocument("""
+            {
+              "text": "{not a fold}",
+              "child": {
+                "x": 1
+              },
+              "array": [
+                1,
+                2
+              ]
+            }
+            """);
+        var strategy = new JsonFoldingStrategy();
+        var foldings = strategy.CreateNewFoldings(document, out var firstErrorOffset).ToList();
+        Assert.Equal(-1, firstErrorOffset);
+        Assert.Equal(3, foldings.Count);
+
+        // 全部折叠：根对象保留展开；子对象折叠；数组本身不折叠。
+        var collapseFoldings = strategy.CreateCollapseFoldings(document);
+        Assert.Single(collapseFoldings);
+        Assert.Equal('{', document.GetCharAt(collapseFoldings[0].StartOffset));
+        Assert.NotEqual(0, collapseFoldings[0].StartOffset);
+
+        // 根数组：折叠每个数组元素对象，不折叠根数组。
+        var rootArray = new TextDocument("""
+            [
+              {
+                "a": 1
+              },
+              {
+                "b": 2
+              }
+            ]
+            """);
+        var arrayCollapse = strategy.CreateCollapseFoldings(rootArray);
+        Assert.Equal(2, arrayCollapse.Count);
+        Assert.All(arrayCollapse, f => Assert.Equal('{', rootArray.GetCharAt(f.StartOffset)));
+
+        // AvalonEdit 6.3.1 的 IsFolded setter 可经反射调用（internal）。
+        var isFoldedSetter = typeof(ICSharpCode.AvalonEdit.Folding.FoldingSection)
+            .GetProperty("IsFolded", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic)
+            ?.GetSetMethod(nonPublic: true);
+        Assert.NotNull(isFoldedSetter);
+
+        using var stream = typeof(JsonViewer).Assembly
+            .GetManifestResourceStream("RackAgent.Resources.Json.xshd");
+        Assert.NotNull(stream);
+        using var reader = System.Xml.XmlReader.Create(stream!);
+        var definition = HighlightingLoader.Load(reader, HighlightingManager.Instance);
+        Assert.NotNull(definition);
+        Assert.Equal("Json", definition.Name);
     }
 
     private static Task<List<AgentStreamEvent>> SendAsync(AgentService service, string input)

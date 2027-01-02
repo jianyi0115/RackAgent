@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SyntaxDefinition name="Json" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+  <Color name="Punctuation" foreground="#475569" />
+  <Color name="String" foreground="#0F766E" />
+  <Color name="Number" foreground="#C2410C" />
+  <Color name="Literal" foreground="#7C3AED" />
+
+  <RuleSet>
+    <Span color="String" multiline="false">
+      <Begin>"</Begin>
+      <End>"</End>
+      <RuleSet>
+        <Span begin="\\" end="." />
+      </RuleSet>
+    </Span>
+
+    <Rule color="Number">(?&lt;![\w.])-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?</Rule>
+
+    <Keywords color="Literal">
+      <Word>true</Word>
+      <Word>false</Word>
+      <Word>null</Word>
+    </Keywords>
+
+    <Rule color="Punctuation">[{}\[\],:]</Rule>
+  </RuleSet>
+</SyntaxDefinition>
