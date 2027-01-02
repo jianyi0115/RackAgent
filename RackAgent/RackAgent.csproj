@@ -10,6 +10,7 @@
     <RootNamespace>RackAgent</RootNamespace>
     <AssemblyName>RackAgent</AssemblyName>
     <Version>0.1.0</Version>
+    <ApplicationIcon>Resources\app-icon.ico</ApplicationIcon>
   </PropertyGroup>
 
   <ItemGroup>
@@ -35,6 +36,7 @@
   <ItemGroup>
     <None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Resources\Json.xshd" />
+    <Resource Include="Resources\app-icon.ico" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="RackAgent">
+  <defs>
+    <linearGradient id="bg" x1="24" y1="18" x2="230" y2="242" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#3B82F6"/>
+      <stop offset="0.48" stop-color="#2563EB"/>
+      <stop offset="1" stop-color="#0B1B3A"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="178" y1="28" x2="232" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.45" stop-color="#7DD3FC"/>
+      <stop offset="1" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="42" y1="30" x2="154" y2="166" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="8" y="8" width="240" height="240" rx="56" fill="url(#bg)"/>
+  <path d="M52 46 C72 20 122 16 158 24 C124 34 92 62 72 104 C58 132 48 136 42 118 C36 96 38 68 52 46 Z" fill="url(#glow)"/>
+  <rect x="11" y="11" width="234" height="234" rx="53" fill="none" stroke="#FFFFFF" stroke-opacity="0.22" stroke-width="4"/>
+  <g fill="none" stroke="#FFFFFF" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M70 80 V190" stroke-width="32"/>
+    <path d="M70 80 H124 C144 80 154 92 154 112 C154 132 144 144 124 144 H70" stroke-width="32"/>
+    <path d="M122 144 L172 190" stroke-width="30"/>
+  </g>
+  <path d="M206 24 C208 44 214 52 234 56 C214 60 208 68 206 88 C204 68 198 60 178 56 C198 52 204 44 206 24 Z" fill="url(#spark)"/>
+  <circle cx="206" cy="56" r="4.5" fill="#FFFFFF"/>
+</svg>
