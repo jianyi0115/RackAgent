@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Documents;
@@ -32,9 +33,11 @@ public static class MarkdownFlowDocumentRenderer
     {
         try
         {
-            var parsed = Markdown.Parse(markdown ?? string.Empty);
+            var source = markdown ?? string.Empty;
+            var parsed = Markdown.Parse(source);
             var doc = CreateDocument();
-            RenderBlocks(parsed, doc.Blocks, imageResolver);
+            var sourceLines = source.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n');
+            RenderBlocks(parsed, doc.Blocks, imageResolver, sourceLines);
             return doc;
         }
         catch
@@ -61,13 +64,17 @@ public static class MarkdownFlowDocumentRenderer
         };
     }
 
-    private static void RenderBlocks(IEnumerable<MdBlock> blocks, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
+    private static void RenderBlocks(
+        IEnumerable<MdBlock> blocks,
+        BlockCollection target,
+        Func<string, string?, MarkdownImage?>? imageResolver,
+        IReadOnlyList<string> sourceLines)
     {
         foreach (var block in blocks)
         {
             try
             {
-                RenderBlock(block, target, imageResolver);
+                RenderBlock(block, target, imageResolver, sourceLines);
             }
             catch
             {
@@ -75,7 +82,11 @@ public static class MarkdownFlowDocumentRenderer
         }
     }
 
-    private static void RenderBlock(MdBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
+    private static void RenderBlock(
+        MdBlock block,
+        BlockCollection target,
+        Func<string, string?, MarkdownImage?>? imageResolver,
+        IReadOnlyList<string> sourceLines)
     {
         switch (block)
         {
@@ -86,13 +97,13 @@ public static class MarkdownFlowDocumentRenderer
                 RenderHeading(heading, target, imageResolver);
                 break;
             case ListBlock list:
-                RenderList(list, target, imageResolver);
+                RenderList(list, target, imageResolver, sourceLines);
                 break;
             case CodeBlock code:
                 RenderCode(code, target);
                 break;
             case QuoteBlock quote:
-                RenderQuote(quote, target, imageResolver);
+                RenderQuote(quote, target, imageResolver, sourceLines);
                 break;
             case ThematicBreakBlock _:
                 RenderThematicBreak(target);
@@ -101,7 +112,7 @@ public static class MarkdownFlowDocumentRenderer
                 RenderHtml(html, target);
                 break;
             default:
-                RenderFallbackBlock(block, target, imageResolver);
+                RenderFallbackBlock(block, target, imageResolver, sourceLines);
                 break;
         }
     }
@@ -155,11 +166,21 @@ public static class MarkdownFlowDocumentRenderer
         target.Add(paragraph);
     }
 
-    private static void RenderList(ListBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
+    private static void RenderList(
+        ListBlock block,
+        BlockCollection target,
+        Func<string, string?, MarkdownImage?>? imageResolver,
+        IReadOnlyList<string> sourceLines)
     {
+        if (block.IsOrdered)
+        {
+            RenderOrderedList(block, target, imageResolver, sourceLines);
+            return;
+        }
+
         var list = new WpfList
         {
-            MarkerStyle = block.IsOrdered ? TextMarkerStyle.Decimal : TextMarkerStyle.Disc,
+            MarkerStyle = TextMarkerStyle.Disc,
             Margin = new Thickness(0, 0, 0, 6),
             Padding = new Thickness(20, 0, 0, 0)
         };
@@ -169,12 +190,85 @@ public static class MarkdownFlowDocumentRenderer
             if (child is ListItemBlock item)
             {
                 var listItem = new ListItem();
-                RenderBlocks(item, listItem.Blocks, imageResolver);
+                RenderBlocks(item, listItem.Blocks, imageResolver, sourceLines);
                 list.ListItems.Add(listItem);
             }
         }
 
         target.Add(list);
+    }
+
+    private static void RenderOrderedList(
+        ListBlock block,
+        BlockCollection target,
+        Func<string, string?, MarkdownImage?>? imageResolver,
+        IReadOnlyList<string> sourceLines)
+    {
+        // 模型输出中本身已经带有步骤编号（例如 PDF 原文的 10. / 11. / 13.）。
+        // 不能交给 WPF List 重新编号，否则会出现 13 变成 3、10 变成 0 等错位；
+        // 这里直接从 Markdown 源行提取原始编号，并作为普通正文前缀渲染。
+        var fallbackStart = int.TryParse(block.OrderedStart, out var parsedStart) && parsedStart > 0
+            ? parsedStart
+            : 1;
+        var itemIndex = 0;
+        foreach (var child in block)
+        {
+            if (child is not ListItemBlock item)
+            {
+                continue;
+            }
+
+            var marker = ExtractOrderedMarker(item, fallbackStart + itemIndex, sourceLines);
+            itemIndex++;
+            var section = new Section
+            {
+                Margin = new Thickness(0, 0, 0, 2)
+            };
+            RenderBlocks(item, section.Blocks, imageResolver, sourceLines);
+            if (section.Blocks.FirstBlock is Paragraph firstParagraph)
+            {
+                firstParagraph.Inlines.InsertBefore(
+                    firstParagraph.Inlines.FirstInline,
+                    new Run(marker + " "));
+                firstParagraph.Margin = new Thickness(20, 0, 0, 4);
+                firstParagraph.TextIndent = -20;
+            }
+            else
+            {
+                var markerParagraph = new Paragraph(new Run(marker + " "))
+                {
+                    Margin = new Thickness(20, 0, 0, 4),
+                    TextIndent = -20
+                };
+                if (section.Blocks.FirstBlock is not null)
+                {
+                    section.Blocks.InsertBefore(section.Blocks.FirstBlock, markerParagraph);
+                }
+                else
+                {
+                    section.Blocks.Add(markerParagraph);
+                }
+            }
+
+            target.Add(section);
+        }
+    }
+
+    private static string ExtractOrderedMarker(
+        ListItemBlock item,
+        int fallbackNumber,
+        IReadOnlyList<string> sourceLines)
+    {
+        if (item.Line >= 0 && item.Line < sourceLines.Count)
+        {
+            var match = Regex.Match(sourceLines[item.Line], @"^\s*(\d+)([.)])(?:\s+|$)");
+            if (match.Success)
+            {
+                return match.Groups[1].Value + match.Groups[2].Value;
+            }
+        }
+
+        return $"{fallbackNumber}.";
     }
 
     private static void RenderCode(CodeBlock block, BlockCollection target)
@@ -191,7 +285,11 @@ public static class MarkdownFlowDocumentRenderer
         target.Add(paragraph);
     }
 
-    private static void RenderQuote(QuoteBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
+    private static void RenderQuote(
+        QuoteBlock block,
+        BlockCollection target,
+        Func<string, string?, MarkdownImage?>? imageResolver,
+        IReadOnlyList<string> sourceLines)
     {
         var section = new Section
         {
@@ -201,7 +299,7 @@ public static class MarkdownFlowDocumentRenderer
             Margin = new Thickness(0, 4, 0, 8)
         };
 
-        RenderBlocks(block, section.Blocks, imageResolver);
+        RenderBlocks(block, section.Blocks, imageResolver, sourceLines);
         target.Add(section);
     }
 
@@ -231,11 +329,15 @@ public static class MarkdownFlowDocumentRenderer
         target.Add(paragraph);
     }
 
-    private static void RenderFallbackBlock(MdBlock block, BlockCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
+    private static void RenderFallbackBlock(
+        MdBlock block,
+        BlockCollection target,
+        Func<string, string?, MarkdownImage?>? imageResolver,
+        IReadOnlyList<string> sourceLines)
     {
         if (block is ContainerBlock container)
         {
-            RenderBlocks(container, target, imageResolver);
+            RenderBlocks(container, target, imageResolver, sourceLines);
             return;
         }
 
@@ -261,16 +363,67 @@ public static class MarkdownFlowDocumentRenderer
 
     private static void RenderInlines(ContainerInline container, InlineCollection target, Func<string, string?, MarkdownImage?>? imageResolver)
     {
-        foreach (var inline in container)
+        var inlines = container.ToList();
+        for (var i = 0; i < inlines.Count; i++)
         {
+            var inline = inlines[i];
             try
             {
+                // 图片单独占一行时（常见于模型输出紧跟在列表项/正文下一行），
+                // Markdown 软换行默认会渲染成空格，导致图片紧贴在上一段文字后面。
+                // 这里对紧邻图片的换行强制渲染为 LineBreak，让图片出现在新行。
+                if (inline is LineBreakInline lineBreak &&
+                    IsAdjacentToImage(inlines, i))
+                {
+                    target.Add(new LineBreak());
+                    continue;
+                }
+
                 RenderInline(inline, target, imageResolver);
             }
             catch
             {
             }
         }
+    }
+
+    private static bool IsAdjacentToImage(IReadOnlyList<MdInline> inlines, int lineBreakIndex)
+    {
+        static bool IsImage(MdInline inline) => inline is LinkInline { IsImage: true };
+
+        for (var i = lineBreakIndex - 1; i >= 0; i--)
+        {
+            if (inlines[i] is LiteralInline literal &&
+                string.IsNullOrWhiteSpace(literal.Content.ToString()))
+            {
+                continue;
+            }
+
+            if (IsImage(inlines[i]))
+            {
+                return true;
+            }
+
+            break;
+        }
+
+        for (var i = lineBreakIndex + 1; i < inlines.Count; i++)
+        {
+            if (inlines[i] is LiteralInline literal &&
+                string.IsNullOrWhiteSpace(literal.Content.ToString()))
+            {
+                continue;
+            }
+
+            if (IsImage(inlines[i]))
+            {
+                return true;
+            }
+
+            break;
+        }
+
+        return false;
     }
 
     private static void RenderInline(MdInline inline, InlineCollection target, Func<string, string?, MarkdownImage?>? imageResolver)

@@ -185,7 +185,7 @@ public sealed class KnowledgeQaRetrievalTests : IDisposable
         engine.ChatClient = navigator;
         var retriever = new KnowledgeQaRetriever(engine);
 
-        var result = await retriever.RetrieveAsync("TotalChrom 如何安装");
+        var result = await retriever.RetrieveAsync("完整安装流程");
 
         var source = Assert.Single(result.Sources);
         Assert.Equal("n0001", source.NodeId);
@@ -197,7 +197,7 @@ public sealed class KnowledgeQaRetrievalTests : IDisposable
     [Fact]
     public async Task Retrieve_InternalOverviewNode_OverBudgetFallsBackToDrillDown()
     {
-        // 构造超过 MaxEvidenceChars 的内部父块，验证仍会下钻而不是注入超大文本
+        // 内部父块超过单次证据预算时转下钻，由叶子提供完整证据
         var engine = await CreateEngineWithDoc(new KnowledgeQaEngineOptions { TopKChapters = 3 });
         var docId = Assert.Single(new KnowledgeQaCatalogStore().Read().Documents).DocId;
         var chunksPath = Path.Combine(KnowledgeQaPaths.JsonDocumentDirectory(docId), "chunks.json");
@@ -229,6 +229,62 @@ public sealed class KnowledgeQaRetrievalTests : IDisposable
         Assert.Equal(2, calls); // 父节点超预算后转入下钻，再选叶子
         var source = Assert.Single(result.Sources);
         Assert.Equal("n0002", source.NodeId);
+    }
+
+    [Fact]
+    public async Task Retrieve_MultipleDocuments_RanksRelevantDocumentFirstAndAvoidsBudgetStarvation()
+    {
+        var engine = await CreateEngineWithDoc(new KnowledgeQaEngineOptions { TopKChapters = 3 });
+
+        // 第二份文档标题/摘要与查询高度相关；导入顺序晚于第一份，旧实现会因第一份先占预算而丢弃它。
+        const string overviewTreeJson =
+            """{"roots":[{"title":"总览","summary":"总览","locator":{"start":1,"end":2},"children":[{"title":"步骤","summary":"步骤","locator":{"start":1,"end":2},"children":[]}]}]}""";
+        var secondPath = Path.Combine(_fixtures, "install.pdf");
+        File.WriteAllText(secondPath, TestFixtures.CreateTextPdf(
+            "PAGE1 TOTALCHROM INSTALL OVERVIEW complete steps.",
+            "PAGE2 TOTALCHROM INSTALL DETAIL complete steps."));
+        var treeClient = new FakeChatClient((messages, _, _) =>
+        {
+            var user = messages.LastOrDefault()?.Text ?? string.Empty;
+            return Task.FromResult(user.Contains("生成层级目录树", StringComparison.Ordinal)
+                ? overviewTreeJson
+                : "answer");
+        });
+        var secondEngine = new KnowledgeQaEngine(
+            new KnowledgeQaEngineOptions { TopKChapters = 3 },
+            treeClient);
+        var ingestor = new KnowledgeQaIngestor(secondEngine);
+        var second = await ingestor.ImportAsync(
+            new KnowledgeQaImportRequest(secondPath, "TotalChrom 安装说明", null, null, "1.0"),
+            null);
+
+        var docs = new KnowledgeQaCatalogStore().Read().Documents;
+        var first = docs.Single(doc => doc.DocId != second.DocId);
+        void SetRootChunkLength(string docId, int length)
+        {
+            var chunksPath = Path.Combine(KnowledgeQaPaths.JsonDocumentDirectory(docId), "chunks.json");
+            var chunks = KnowledgeQaJson.Read<ChunksDocument>(chunksPath)!;
+            var rootChunk = chunks.Chunks.Single(chunk => chunk.NodeId == "n0001" && chunk.ChunkKind == "parent");
+            rootChunk.Text = new string('x', length);
+            KnowledgeQaJson.Write(chunksPath, chunks);
+        }
+
+        SetRootChunkLength(first.DocId, 7000);
+        SetRootChunkLength(second.DocId, 9000);
+
+        var navigator = new FakeChatClient
+        {
+            ResponseHandler = (_, _, _) =>
+                Task.FromResult("""{"drillDown":[],"answerNodes":["n0001"],"reason":"整体流程"}"""),
+        };
+        engine.ChatClient = navigator;
+        var retriever = new KnowledgeQaRetriever(engine);
+
+        var result = await retriever.RetrieveAsync("TotalChrom 如何安装");
+
+        var source = Assert.Single(result.Sources);
+        Assert.Equal("TotalChrom 安装说明", source.DocTitle);
+        Assert.Equal(9000, source.Text.Length);
     }
 
     [Fact]

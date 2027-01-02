@@ -91,6 +91,7 @@ public sealed class KnowledgeQaRuntime
 
         if (source.ImageIds.Count > 0 && imageMetadata is not null)
         {
+            var pageOrder = BuildPageOrderMap(source.ImageIds, imageMetadata);
             var imageLines = new List<string>();
             foreach (var imageId in source.ImageIds)
             {
@@ -100,15 +101,18 @@ public sealed class KnowledgeQaRuntime
                 }
 
                 var locator = metadata.PageNo is int pageNo ? $"第 {pageNo} 页" : "段落定位";
+                var orderSuffix = pageOrder.TryGetValue(imageId, out var order)
+                    ? $"｜页内第 {order.Position}/{order.Count} 张"
+                    : string.Empty;
                 var description = string.IsNullOrWhiteSpace(metadata.Caption)
                     ? "未生成描述"
                     : metadata.Caption!.Trim().ReplaceLineEndings(" ");
-                imageLines.Add($"- 图片ID: {imageId}｜定位: {locator}｜描述: {description}");
+                imageLines.Add($"- 图片ID: {imageId}｜定位: {locator}{orderSuffix}｜描述: {description}");
             }
 
             if (imageLines.Count > 0)
             {
-                builder.Append("\n可引用图片（仅可使用以下图片ID，Markdown 语法：![图片描述](")
+                builder.Append("\n可引用图片（正文中的【图片ID：...】标记即图片在原文档中的位置；仅可使用以下图片ID，Markdown 语法：![图片描述](")
                     .Append(ImageSchemePrefix)
                     .Append("<图片ID>)）：\n");
                 builder.Append(string.Join('\n', imageLines));
@@ -117,6 +121,40 @@ public sealed class KnowledgeQaRuntime
 
         return builder.ToString();
     }
+
+    private static Dictionary<string, (int Position, int Count)> BuildPageOrderMap(
+        IReadOnlyList<string> imageIds,
+        IReadOnlyDictionary<string, ImageMetadata> imageMetadata)
+    {
+        var result = new Dictionary<string, (int Position, int Count)>(StringComparer.Ordinal);
+        foreach (var pageGroup in imageIds
+                     .Where(id => imageMetadata.TryGetValue(id, out var metadata) && metadata.PageNo is not null)
+                     .GroupBy(id => imageMetadata[id].PageNo!.Value))
+        {
+            var ordered = pageGroup
+                .OrderByDescending(id => BboxTop(imageMetadata[id]))
+                .ThenBy(id => BboxLeft(imageMetadata[id]))
+                .ThenBy(id => id, StringComparer.Ordinal)
+                .ToList();
+            if (ordered.Count <= 1)
+            {
+                continue;
+            }
+
+            for (var i = 0; i < ordered.Count; i++)
+            {
+                result[ordered[i]] = (i + 1, ordered.Count);
+            }
+        }
+
+        return result;
+    }
+
+    private static double BboxTop(ImageMetadata metadata) =>
+        metadata.Bbox is { Length: >= 4 } bbox ? bbox[1] + bbox[3] : double.NegativeInfinity;
+
+    private static double BboxLeft(ImageMetadata metadata) =>
+        metadata.Bbox is { Length: >= 4 } bbox ? bbox[0] : double.PositiveInfinity;
 
     public static string FormatLocator(string locatorKind, int start, int end)
     {

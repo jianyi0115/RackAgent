@@ -246,7 +246,8 @@ public sealed class TreeNavigator
                 }
                 else
                 {
-                    // 完整流程/整体问题允许直接注入内部节点的完整父块（不超总证据预算）；
+                    // 完整流程/整体问题允许直接注入内部节点的完整父块（不超单次证据预算），
+                    // 避免跨章节流程被拆成大量叶子后在 TopK 截断中丢失步骤；
                     // 父块过大时仍按下钻处理，由叶子节点提供细节。
                     var charCount = GetCharCount(node);
                     if (charCount > 0 && charCount <= KnowledgeQaConstants.MaxEvidenceChars)
@@ -403,7 +404,7 @@ public sealed class TreeNavigator
         builder.AppendLine("""{"drillDown":["nodeId"],"answerNodes":["nodeId"],"reason":"选择理由"}""");
         builder.AppendLine("规则：");
         builder.AppendLine("1. 只能从下面给出的候选节点中选择 nodeId；不要编造 nodeId。");
-        builder.AppendLine("2. answerNodes 通常选择 isLeaf=true 的叶子节点；如果问题询问完整流程、整体步骤或要求覆盖全部内容，且某个内部节点的 charCount 足以覆盖所需内容，也可以把该内部节点直接放入 answerNodes（将注入该节点的完整父块）。");
+        builder.AppendLine($"2. answerNodes 通常选择 isLeaf=true 的叶子节点；如果问题询问完整流程、整体步骤或要求覆盖全部内容，且某个内部节点的 charCount 不超过 {KnowledgeQaConstants.MaxEvidenceChars}，应优先把该内部节点直接放入 answerNodes（将注入该节点的完整父块），避免拆成大量零碎叶子后被截断。");
         builder.AppendLine("3. 信息足够时把所需节点放入 answerNodes 并让 drillDown 为空；需要继续查看子章节时把内部节点放入 drillDown。对于流程/步骤类问题，应确保选中的节点覆盖从开始到结束的完整步骤，不要只选其中一小段。");
         builder.AppendLine("4. 若一个问题需要多个章节/叶子节点才能回答完整，请把所有必需节点都列入 answerNodes，而不是只列最靠前的少数节点。");
         builder.AppendLine($"文档：《{doc.Title}》 {(string.IsNullOrWhiteSpace(doc.Version) ? string.Empty : "v" + doc.Version)}");

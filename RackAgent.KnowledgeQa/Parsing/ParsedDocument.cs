@@ -23,6 +23,7 @@ public sealed class ParsedImage
     public int? ParagraphNo { get; set; }
     public double[]? Bbox { get; set; }
     public int BlockIndex { get; set; }
+    public int? AnchorOffset { get; set; }
 }
 
 public sealed class ParsedDocument

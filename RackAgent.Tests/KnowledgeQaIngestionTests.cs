@@ -103,6 +103,146 @@ public sealed class KnowledgeQaIngestionTests : IDisposable
     }
 
     [Fact]
+    public void Chunker_InsertsInlineImageMarkers_AndPageBoundaries_ForUncaptionedImages()
+    {
+        var parsed = new ParsedDocument
+        {
+            LocatorKind = KnowledgeQaConstants.LocatorPage,
+            LocatorCount = 1,
+            Blocks =
+            {
+                new ParsedBlock
+                {
+                    Index = 0,
+                    LocatorStart = 1,
+                    LocatorEnd = 1,
+                    Text = "1. Step one\n2. Step two",
+                },
+            },
+            Images =
+            {
+                new ParsedImage { PageNo = 1, BlockIndex = 0 },
+                new ParsedImage { PageNo = 1, BlockIndex = 0 },
+            },
+        };
+        var images = new List<ExtractedImage>
+        {
+            new()
+            {
+                Metadata = new ImageMetadata { ImageId = "img_doc_001", PageNo = 1 },
+                Data = Array.Empty<byte>(),
+                ContentRelativePath = "page_001/img_001.png",
+                BlockIndex = 0,
+                PageNo = 1,
+            },
+            new()
+            {
+                Metadata = new ImageMetadata { ImageId = "img_doc_002", PageNo = 1 },
+                Data = Array.Empty<byte>(),
+                ContentRelativePath = "page_001/img_002.png",
+                BlockIndex = 0,
+                PageNo = 1,
+            },
+        };
+        var tree = new TreeDocument
+        {
+            DocId = "doc_demo",
+            LocatorKind = KnowledgeQaConstants.LocatorPage,
+            Roots =
+            {
+                new TreeNode
+                {
+                    NodeId = "n0001",
+                    Title = "安装说明",
+                    SectionPath = "安装说明",
+                    Locator = new Locator { Start = 1, End = 1 },
+                },
+            },
+        };
+
+        var result = new Chunker().Process("doc_demo", parsed, images, tree);
+        var parent = Assert.Single(result.Chunks.Chunks, chunk => chunk.ChunkKind == "parent");
+
+        Assert.StartsWith("【第 1 页】", parent.Text);
+        Assert.Contains("【图片ID：img_doc_001｜本处第 1/2 张（按原文顺序）｜未生成描述】", parent.Text);
+        Assert.Contains("【图片ID：img_doc_002｜本处第 2/2 张（按原文顺序）｜未生成描述】", parent.Text);
+        Assert.True(parent.Text.IndexOf("img_doc_001", StringComparison.Ordinal) <
+                    parent.Text.IndexOf("img_doc_002", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Chunker_AnchoredImages_AreInsertedBetweenOriginalTextLines()
+    {
+        const string body = "第一行步骤\n第二行步骤\n第三行步骤";
+        var firstAnchor = "第一行步骤\n".Length;
+        var secondAnchor = "第一行步骤\n第二行步骤\n".Length;
+        var parsed = new ParsedDocument
+        {
+            LocatorKind = KnowledgeQaConstants.LocatorPage,
+            LocatorCount = 1,
+            Blocks =
+            {
+                new ParsedBlock
+                {
+                    Index = 0,
+                    LocatorStart = 1,
+                    LocatorEnd = 1,
+                    Text = body,
+                },
+            },
+        };
+        var images = new List<ExtractedImage>
+        {
+            new()
+            {
+                Metadata = new ImageMetadata { ImageId = "img_doc_001", PageNo = 1 },
+                Data = Array.Empty<byte>(),
+                ContentRelativePath = "page_001/img_001.png",
+                BlockIndex = 0,
+                PageNo = 1,
+                AnchorOffset = firstAnchor,
+            },
+            new()
+            {
+                Metadata = new ImageMetadata { ImageId = "img_doc_002", PageNo = 1 },
+                Data = Array.Empty<byte>(),
+                ContentRelativePath = "page_001/img_002.png",
+                BlockIndex = 0,
+                PageNo = 1,
+                AnchorOffset = secondAnchor,
+            },
+        };
+        var tree = new TreeDocument
+        {
+            DocId = "doc_demo",
+            LocatorKind = KnowledgeQaConstants.LocatorPage,
+            Roots =
+            {
+                new TreeNode
+                {
+                    NodeId = "n0001",
+                    Title = "安装说明",
+                    SectionPath = "安装说明",
+                    Locator = new Locator { Start = 1, End = 1 },
+                },
+            },
+        };
+
+        var result = new Chunker().Process("doc_demo", parsed, images, tree);
+        var parent = Assert.Single(result.Chunks.Chunks, chunk => chunk.ChunkKind == "parent");
+
+        var firstLine = parent.Text.IndexOf("第一行步骤", StringComparison.Ordinal);
+        var firstImage = parent.Text.IndexOf("img_doc_001", StringComparison.Ordinal);
+        var secondLine = parent.Text.IndexOf("第二行步骤", StringComparison.Ordinal);
+        var secondImage = parent.Text.IndexOf("img_doc_002", StringComparison.Ordinal);
+        var thirdLine = parent.Text.IndexOf("第三行步骤", StringComparison.Ordinal);
+        Assert.True(firstLine >= 0 && firstLine < firstImage);
+        Assert.True(firstImage < secondLine);
+        Assert.True(secondLine < secondImage);
+        Assert.True(secondImage < thirdLine);
+    }
+
+    [Fact]
     public async Task Import_Docx_WithImageAndCaption_BecomesReadyAndSearchable()
     {
         var docxPath = Path.Combine(_fixtures, "manual.docx");
@@ -156,6 +296,7 @@ public sealed class KnowledgeQaIngestionTests : IDisposable
         var parentChunk = repository.GetParentChunk(info.DocId, leaf.NodeId)!;
         Assert.Contains("结束段落", parentChunk.Text);
         Assert.Contains("【图：参数界面截图：显示零点校准参数 E102】", parentChunk.Text);
+        Assert.Contains($"【图片ID：{image.ImageId}】", parentChunk.Text);
         Assert.Equal(image.ImageId, Assert.Single(parentChunk.ImageIds));
 
         // 子块是父块连续子串

@@ -541,6 +541,46 @@ public sealed class KnowledgeQaPersistenceAndUiTests : IDisposable
     }
 
     [Fact]
+    public void MarkdownRenderer_PreservesOriginalOrderedListNumbers()
+    {
+        RunOnSta(() =>
+        {
+            var markdown = "安装步骤：\n\n10. 第十步\n11. 第十一步\n13. 第十三步";
+            var document = MarkdownFlowDocumentRenderer.Render(markdown);
+
+            var paragraphs = document.Blocks
+                .OfType<Section>()
+                .SelectMany(section => section.Blocks.OfType<Paragraph>())
+                .ToList();
+            Assert.Equal(3, paragraphs.Count);
+            Assert.Equal("10. 第十步", new TextRange(paragraphs[0].ContentStart, paragraphs[0].ContentEnd).Text.Trim());
+            Assert.Equal("11. 第十一步", new TextRange(paragraphs[1].ContentStart, paragraphs[1].ContentEnd).Text.Trim());
+            Assert.Equal("13. 第十三步", new TextRange(paragraphs[2].ContentStart, paragraphs[2].ContentEnd).Text.Trim());
+        });
+    }
+
+    [Fact]
+    public void MarkdownRenderer_ImageOnOwnLine_RendersLineBreakBeforeImage()
+    {
+        RunOnSta(() =>
+        {
+            var markdown = "1. 点击 Next 按钮\n![第9页图示](knowledgeqa-image://img_doc1_001)\n2. 下一步";
+            var document = MarkdownFlowDocumentRenderer.Render(
+                markdown,
+                (_, alt) => new MarkdownImage(null, alt, null, "图片占位"));
+
+            var section = document.Blocks.OfType<Section>().First();
+            var paragraph = section.Blocks.OfType<Paragraph>().First();
+            var inlines = paragraph.Inlines.ToList();
+            var placeholderIndex = inlines.FindIndex(inline =>
+                inline is Run run && run.Text == "图片占位");
+            Assert.True(placeholderIndex > 0);
+            var previous = inlines[placeholderIndex - 1];
+            Assert.IsType<LineBreak>(previous);
+        });
+    }
+
+    [Fact]
     public void MarkdownRenderer_ResolvesOnlyWhitelistedKnowledgeImageIds_AndRendersInlineImage()
     {
         RunOnSta(() =>

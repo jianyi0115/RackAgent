@@ -87,7 +87,40 @@ public sealed class KnowledgeQaRetriever : IKnowledgeQaRetriever
         }
         else
         {
-            candidates = allowed.ToList();
+            // 非 BM25 模式没有文档级排序，不能按 catalog 导入顺序把第一份文档当作最优证据；
+            // 按查询词元对文档标题/模块/类型/摘要做确定性词面排序，避免弱相关文档先占满 TopK 与证据预算。
+            var queryTokens = _engine.Tokenizer.TokenizeQuery(query)
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            int ScoreText(string? text)
+            {
+                if (string.IsNullOrWhiteSpace(text) || queryTokens.Count == 0)
+                {
+                    return 0;
+                }
+
+                var tokens = new HashSet<string>(_engine.Tokenizer.TokenizeForIndex(text), StringComparer.Ordinal);
+                return queryTokens.Count(tokens.Contains);
+            }
+
+            candidates = allowed
+                .Select((doc, index) => (doc, index, score:
+                    ScoreText(doc.Title) * 4 +
+                    ScoreText(doc.ModuleName) * 2 +
+                    ScoreText(doc.DocType) +
+                    ScoreText(doc.Summary)))
+                .OrderByDescending(item => item.score)
+                .ThenBy(item => item.index)
+                .Select(item => item.doc)
+                .ToList();
+
+            if (candidates.Count > 1)
+            {
+                _logger?.LogInformation(
+                    "非 BM25 模式按词面相关度排列候选文档：{Order}",
+                    string.Join(", ", candidates.Select(doc => doc.Title)));
+            }
+
             if (candidates.Count > 10)
             {
                 _logger?.LogWarning(

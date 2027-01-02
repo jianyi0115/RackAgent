@@ -1,4 +1,6 @@
+using System.Text;
 using UglyToad.PdfPig;
+using UglyToad.PdfPig.Content;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 using UglyToad.PdfPig.Exceptions;
 
@@ -6,6 +8,9 @@ namespace RackAgent.KnowledgeQa.Parsing;
 
 public sealed class PdfParser
 {
+    private const double LineBaselineTolerance = 2.5;
+    private const double ImageAnchorTolerance = 1.0;
+
     private readonly ILogger? _logger;
     private readonly int _minCharsPerPage;
 
@@ -40,18 +45,20 @@ public sealed class PdfParser
 
             var parsed = new ParsedDocument { LocatorKind = KnowledgeQaConstants.LocatorPage };
             var pageInfos = new List<TextLayerDetector.PageInfo>();
-            var pageTexts = new List<(int PageNumber, string Text)>();
+            var pageLayouts = new List<PageLayout>();
 
             foreach (var page in document.GetPages())
             {
-                var text = ContentOrderTextExtractor.GetText(page) ?? string.Empty;
-                text = CleanPageText(text);
+                var lines = ExtractPageLines(page);
+                var text = CleanPageText(string.Join('\n', lines.Select(line => line.Text)));
                 var imageCount = 0;
+                var pageImages = new List<ParsedImage>();
                 try
                 {
                     var images = page.GetImages().ToList();
                     imageCount = images.Count;
                     var imageIndex = 0;
+                    var orderedImages = new List<(ParsedImage Image, int OriginalOrder)>();
                     foreach (var image in images)
                     {
                         imageIndex++;
@@ -76,7 +83,7 @@ public sealed class PdfParser
                                 bbox = new[] { bounds.Left, bounds.Bottom, bounds.Width, bounds.Height };
                             }
 
-                            parsed.Images.Add(new ParsedImage
+                            orderedImages.Add((new ParsedImage
                             {
                                 Data = bytes,
                                 Format = format!,
@@ -85,14 +92,24 @@ public sealed class PdfParser
                                 Sha256 = Hashing.Sha256Hex(bytes),
                                 PageNo = page.Number,
                                 Bbox = bbox,
-                                BlockIndex = parsed.Blocks.Count,
-                            });
+                                BlockIndex = -1,
+                            }, imageIndex));
                         }
                         catch (Exception ex)
                         {
                             _logger?.LogWarning(ex, "读取 PDF 图片失败：第 {Page} 页", page.Number);
                         }
                     }
+
+                    // 同一页多图按页面从上到下、从左到右排序，保证图片 ID 与正文阅读顺序一致；
+                    // PDF 坐标原点在左下角，因此顶部 = Bottom + Height。
+                    pageImages = orderedImages
+                        .OrderByDescending(item => ImageTop(item.Image))
+                        .ThenBy(item => ImageLeft(item.Image))
+                        .ThenBy(item => item.OriginalOrder)
+                        .Select(item => item.Image)
+                        .ToList();
+                    parsed.Images.AddRange(pageImages);
                 }
                 catch (Exception ex)
                 {
@@ -103,32 +120,201 @@ public sealed class PdfParser
                     page.Number,
                     TextLayerDetector.CountNonWhitespace(text),
                     imageCount > 0));
-                pageTexts.Add((page.Number, text));
-            }
-
-            TextLayerDetector.EnsureTextLayer(pageInfos, _minCharsPerPage);
-
-            RemoveRepeatedHeadersFooters(pageTexts);
-
-            for (var i = 0; i < pageTexts.Count; i++)
-            {
-                var (pageNumber, text) = pageTexts[i];
-                parsed.Blocks.Add(new ParsedBlock
+                pageLayouts.Add(new PageLayout
                 {
-                    Index = i,
-                    LocatorStart = pageNumber,
-                    LocatorEnd = pageNumber,
-                    Text = text,
-                    HeadingLevel = 0,
+                    PageNumber = page.Number,
+                    Lines = lines,
+                    Images = pageImages,
                 });
             }
 
-            parsed.LocatorCount = pageTexts.Count;
+            TextLayerDetector.EnsureTextLayer(pageInfos, _minCharsPerPage);
+            RemoveRepeatedHeadersFooters(pageLayouts);
+
+            for (var i = 0; i < pageLayouts.Count; i++)
+            {
+                var layout = pageLayouts[i];
+                var text = CleanPageText(string.Join('\n', layout.Lines.Select(line => line.Text)));
+                parsed.Blocks.Add(new ParsedBlock
+                {
+                    Index = i,
+                    LocatorStart = layout.PageNumber,
+                    LocatorEnd = layout.PageNumber,
+                    Text = text,
+                    HeadingLevel = 0,
+                });
+                layout.BlockIndex = i;
+                foreach (var image in layout.Images)
+                {
+                    image.BlockIndex = i;
+                    image.AnchorOffset = ComputeImageAnchorOffset(layout.Lines, image, text);
+                }
+            }
+
+            parsed.LocatorCount = pageLayouts.Count;
             return parsed;
         }
     }
 
-    private static bool TryGetImageBytes(UglyToad.PdfPig.Content.IPdfImage image, out byte[] bytes, out string? format)
+    private static List<PageLayoutLine> ExtractPageLines(Page page)
+    {
+        var result = new List<PageLayoutLine>();
+        var wordInfos = new List<WordInfo>();
+        foreach (var word in page.GetWords())
+        {
+            var text = word.Text;
+            if (string.IsNullOrEmpty(text))
+            {
+                continue;
+            }
+
+            var bounds = word.BoundingBox;
+            var baseline = word.Letters.Count > 0
+                ? word.Letters.Average(letter => letter.StartBaseLine.Y)
+                : bounds.Bottom;
+            wordInfos.Add(new WordInfo(
+                text,
+                baseline,
+                bounds.Left,
+                bounds.Right,
+                bounds.Top,
+                bounds.Bottom));
+        }
+
+        if (wordInfos.Count == 0)
+        {
+            var fallback = CleanPageText(ContentOrderTextExtractor.GetText(page) ?? string.Empty);
+            if (string.IsNullOrEmpty(fallback))
+            {
+                return result;
+            }
+
+            return fallback
+                .Split('\n')
+                .Select((line, index) => new PageLayoutLine
+                {
+                    Text = line.TrimEnd(),
+                    Baseline = -index,
+                    Top = -index,
+                    Bottom = -index,
+                    Left = 0,
+                    Right = 0,
+                })
+                .ToList();
+        }
+
+        var groups = new List<(double Baseline, List<WordInfo> Words)>();
+        foreach (var word in wordInfos
+                     .OrderByDescending(item => item.Baseline)
+                     .ThenBy(item => item.Left))
+        {
+            if (groups.Count > 0 &&
+                Math.Abs(groups[^1].Baseline - word.Baseline) <= LineBaselineTolerance)
+            {
+                var group = groups[^1];
+                group.Words.Add(word);
+                group.Baseline = (group.Baseline * (group.Words.Count - 1) + word.Baseline) / group.Words.Count;
+                groups[^1] = group;
+            }
+            else
+            {
+                groups.Add((word.Baseline, new List<WordInfo> { word }));
+            }
+        }
+
+        foreach (var group in groups.OrderByDescending(item => item.Baseline))
+        {
+            var words = group.Words.OrderBy(item => item.Left).ToList();
+            var builder = new StringBuilder();
+            WordInfo? previous = null;
+            foreach (var word in words)
+            {
+                if (previous is not null)
+                {
+                    var bothCjk = IsCjkOrFullWidth(previous.Text[^1]) && IsCjkOrFullWidth(word.Text[0]);
+                    var gap = word.Left - previous.Right;
+                    if (!bothCjk && gap > 0.5)
+                    {
+                        builder.Append(' ');
+                    }
+                }
+
+                builder.Append(word.Text);
+                previous = word;
+            }
+
+            var lineText = builder.ToString().TrimEnd();
+            if (string.IsNullOrEmpty(lineText))
+            {
+                continue;
+            }
+
+            result.Add(new PageLayoutLine
+            {
+                Text = lineText,
+                Baseline = group.Baseline,
+                Top = words.Max(item => item.Top),
+                Bottom = words.Min(item => item.Bottom),
+                Left = words.Min(item => item.Left),
+                Right = words.Max(item => item.Right),
+            });
+        }
+
+        return result;
+    }
+
+    private static int? ComputeImageAnchorOffset(
+        IReadOnlyList<PageLayoutLine> lines,
+        ParsedImage image,
+        string blockText)
+    {
+        if (image.Bbox is not { Length: >= 4 } bbox || lines.Count == 0)
+        {
+            return null;
+        }
+
+        var imageTop = bbox[1] + bbox[3];
+        var aboveCount = 0;
+        foreach (var line in lines)
+        {
+            var lineCenter = (line.Top + line.Bottom) / 2;
+            if (lineCenter + ImageAnchorTolerance < imageTop)
+            {
+                break;
+            }
+
+            aboveCount++;
+        }
+
+        if (aboveCount <= 0)
+        {
+            return 0;
+        }
+
+        if (aboveCount >= lines.Count)
+        {
+            return blockText.Length;
+        }
+
+        return string.Join('\n', lines.Take(aboveCount).Select(line => line.Text)).Length + 1;
+    }
+
+    private static bool IsCjkOrFullWidth(char ch) =>
+        ch is >= '\u3000' and <= '\u303F'
+            or >= '\u3400' and <= '\u4DBF'
+            or >= '\u4E00' and <= '\u9FFF'
+            or >= '\uF900' and <= '\uFAFF'
+            or >= '\uFF00' and <= '\uFFEF'
+            or >= '\u3040' and <= '\u30FF'
+            or >= '\uAC00' and <= '\uD7AF';
+
+    private static double ImageTop(ParsedImage image) =>
+        image.Bbox is { Length: >= 4 } bbox ? bbox[1] + bbox[3] : double.NegativeInfinity;
+
+    private static double ImageLeft(ParsedImage image) =>
+        image.Bbox is { Length: >= 4 } bbox ? bbox[0] : double.PositiveInfinity;
+
+    private static bool TryGetImageBytes(IPdfImage image, out byte[] bytes, out string? format)
     {
         bytes = Array.Empty<byte>();
         format = null;
@@ -193,54 +379,54 @@ public sealed class PdfParser
         return string.Join('\n', lines);
     }
 
-    private static void RemoveRepeatedHeadersFooters(List<(int PageNumber, string Text)> pages)
+    private static void RemoveRepeatedHeadersFooters(List<PageLayout> pages)
     {
         if (pages.Count < 3)
         {
             return;
         }
 
-        var linesPerPage = pages
-            .Select(page => page.Text.Split('\n').Select(line => line.Trim()).ToList())
-            .ToList();
         var threshold = Math.Max(2, (int)Math.Ceiling(pages.Count * 0.6));
-
         var headerCounts = new Dictionary<string, int>(StringComparer.Ordinal);
         var footerCounts = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var lines in linesPerPage)
+        foreach (var page in pages)
         {
-            var nonEmpty = lines.Where(line => !string.IsNullOrWhiteSpace(line)).ToList();
+            var nonEmpty = page.Lines.Where(line => !string.IsNullOrWhiteSpace(line.Text)).ToList();
             if (nonEmpty.Count == 0)
             {
                 continue;
             }
 
-            Increment(headerCounts, nonEmpty[0]);
-            Increment(footerCounts, nonEmpty[^1]);
+            Increment(headerCounts, nonEmpty[0].Text.Trim());
+            Increment(footerCounts, nonEmpty[^1].Text.Trim());
         }
 
-        var repeatedHeaders = headerCounts.Where(kv => kv.Value >= threshold).Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
-        var repeatedFooters = footerCounts.Where(kv => kv.Value >= threshold).Select(kv => kv.Key).ToHashSet(StringComparer.Ordinal);
+        var repeatedHeaders = headerCounts
+            .Where(kv => kv.Value >= threshold)
+            .Select(kv => kv.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        var repeatedFooters = footerCounts
+            .Where(kv => kv.Value >= threshold)
+            .Select(kv => kv.Key)
+            .ToHashSet(StringComparer.Ordinal);
         if (repeatedHeaders.Count == 0 && repeatedFooters.Count == 0)
         {
             return;
         }
 
-        for (var i = 0; i < pages.Count; i++)
+        foreach (var page in pages)
         {
-            var lines = linesPerPage[i];
-            if (lines.Count > 0 && repeatedHeaders.Contains(lines.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l)) ?? string.Empty))
+            var firstIndex = page.Lines.FindIndex(line => !string.IsNullOrWhiteSpace(line.Text));
+            if (firstIndex >= 0 && repeatedHeaders.Contains(page.Lines[firstIndex].Text.Trim()))
             {
-                lines.RemoveAt(lines.FindIndex(l => !string.IsNullOrWhiteSpace(l)));
+                page.Lines.RemoveAt(firstIndex);
             }
 
-            var lastIndex = lines.FindLastIndex(l => !string.IsNullOrWhiteSpace(l));
-            if (lastIndex >= 0 && repeatedFooters.Contains(lines[lastIndex]))
+            var lastIndex = page.Lines.FindLastIndex(line => !string.IsNullOrWhiteSpace(line.Text));
+            if (lastIndex >= 0 && repeatedFooters.Contains(page.Lines[lastIndex].Text.Trim()))
             {
-                lines.RemoveAt(lastIndex);
+                page.Lines.RemoveAt(lastIndex);
             }
-
-            pages[i] = (pages[i].PageNumber, string.Join('\n', lines));
         }
     }
 
@@ -248,4 +434,24 @@ public sealed class PdfParser
     {
         counts[key] = counts.TryGetValue(key, out var count) ? count + 1 : 1;
     }
+
+    private sealed class PageLayout
+    {
+        public int PageNumber { get; init; }
+        public List<PageLayoutLine> Lines { get; init; } = new();
+        public List<ParsedImage> Images { get; init; } = new();
+        public int BlockIndex { get; set; }
+    }
+
+    private sealed class PageLayoutLine
+    {
+        public string Text { get; init; } = string.Empty;
+        public double Baseline { get; init; }
+        public double Top { get; init; }
+        public double Bottom { get; init; }
+        public double Left { get; init; }
+        public double Right { get; init; }
+    }
+
+    private sealed record WordInfo(string Text, double Baseline, double Left, double Right, double Top, double Bottom);
 }

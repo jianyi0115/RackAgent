@@ -11,6 +11,7 @@ public sealed class ExtractedImage
     public int? PageNo { get; init; }
     public int? ParagraphNo { get; init; }
     public double[]? Bbox { get; init; }
+    public int? AnchorOffset { get; init; }
 }
 
 public sealed class ImageExtractor
@@ -74,6 +75,7 @@ public sealed class ImageExtractor
                 PageNo = image.PageNo,
                 ParagraphNo = image.ParagraphNo,
                 Bbox = image.Bbox,
+                AnchorOffset = image.AnchorOffset,
             });
         }
 

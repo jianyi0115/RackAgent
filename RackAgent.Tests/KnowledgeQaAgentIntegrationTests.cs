@@ -583,9 +583,11 @@ public sealed class KnowledgeQaAgentIntegrationTests
             Assert.Contains("参数界面截图：显示 E102", injected);
             Assert.Contains("knowledgeqa-image://", injected);
             Assert.Contains("【图：参数界面截图：显示 E102】", injected);
+            Assert.Contains($"【图片ID：{image.ImageId}】", injected);
             var instructions = hostClient.StreamingOptions.Last()!.Instructions ?? string.Empty;
             Assert.Contains("knowledgeqa-image://<图片ID>", instructions);
             Assert.Contains("只能引用本轮参考资料中列出的图片ID", instructions);
+            Assert.Contains("正文中出现该图片ID标记", instructions);
 
             // 2) 流式回答里的 Markdown 图片引用 + 3) 来源事件带图片元数据供渲染解析
             var answer = string.Concat(events.Where(e => e.Kind == AgentStreamEventKind.AssistantText).Select(e => e.Text));

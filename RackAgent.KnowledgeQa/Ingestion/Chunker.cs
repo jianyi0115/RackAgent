@@ -271,34 +271,105 @@ public sealed class Chunker
 
     private static List<BlockText> BuildBlocks(ParsedDocument parsed, IReadOnlyList<ExtractedImage> images)
     {
-        var captionsByBlock = images
-            .Where(image => image.BlockIndex >= 0 && !string.IsNullOrWhiteSpace(image.Metadata.Caption))
+        var imagesByBlock = images
+            .Where(image => image.BlockIndex >= 0)
             .GroupBy(image => image.BlockIndex)
-            .ToDictionary(
-                group => group.Key,
-                group => group.OrderBy(image => image.Metadata.ImageId, StringComparer.Ordinal).Select(image => image.Metadata.Caption!.Trim()).ToList());
+            .ToDictionary(group => group.Key, group => group.ToList());
 
         var blocks = new List<BlockText>();
         foreach (var block in parsed.Blocks)
         {
-            var builder = new StringBuilder(block.Text ?? string.Empty);
-            if (captionsByBlock.TryGetValue(block.Index, out var captions))
+            var builder = new StringBuilder();
+            imagesByBlock.TryGetValue(block.Index, out var blockImages);
+            blockImages ??= new List<ExtractedImage>();
+            if (string.Equals(parsed.LocatorKind, KnowledgeQaConstants.LocatorPage, StringComparison.OrdinalIgnoreCase))
             {
-                foreach (var caption in captions)
+                builder.Append("【第 ").Append(block.LocatorStart);
+                if (block.LocatorEnd != block.LocatorStart)
                 {
-                    if (builder.Length > 0)
-                    {
-                        builder.Append('\n');
-                    }
+                    builder.Append('–').Append(block.LocatorEnd);
+                }
 
-                    builder.Append("【图：").Append(caption).Append('】');
+                builder.Append(" 页】");
+                if (!string.IsNullOrEmpty(block.Text) || blockImages.Count > 0)
+                {
+                    builder.Append('\n');
                 }
             }
+            var markers = new Dictionary<ExtractedImage, string>();
+            for (var i = 0; i < blockImages.Count; i++)
+            {
+                markers[blockImages[i]] = FormatImageMarker(blockImages[i], i, blockImages.Count);
+            }
 
-            blocks.Add(new BlockText(block.Index, block.LocatorStart, block.LocatorEnd, builder.ToString()));
+            var bodyText = block.Text ?? string.Empty;
+            var anchored = blockImages
+                .Select((image, index) => (Image: image, Index: index, Offset: image.AnchorOffset))
+                .Where(item => item.Offset is not null)
+                .OrderBy(item => item.Offset!.Value)
+                .ThenBy(item => item.Index)
+                .ToList();
+            var anchoredImages = new HashSet<ExtractedImage>(anchored.Select(item => item.Image));
+            if (anchored.Count > 0)
+            {
+                var bodyBuilder = new StringBuilder();
+                var cursor = 0;
+                foreach (var group in anchored.GroupBy(item => Math.Clamp(item.Offset!.Value, 0, bodyText.Length)))
+                {
+                    if (group.Key > cursor)
+                    {
+                        bodyBuilder.Append(bodyText, cursor, group.Key - cursor);
+                        cursor = group.Key;
+                    }
+
+                    foreach (var item in group)
+                    {
+                        AppendMarkerLine(bodyBuilder, markers[item.Image]);
+                    }
+                }
+
+                if (cursor < bodyText.Length)
+                {
+                    bodyBuilder.Append(bodyText, cursor, bodyText.Length - cursor);
+                }
+
+                bodyText = bodyBuilder.ToString().TrimEnd('\n');
+            }
+
+            builder.Append(bodyText);
+
+            // 未提供锚点的图片（例如 Word 段落内图片）落在所属块末尾；
+            // PDF 图片在解析阶段按 bbox 与正文行的位置计算 AnchorOffset，直接嵌入对应行之间。
+            foreach (var image in blockImages.Where(image => !anchoredImages.Contains(image)))
+            {
+                AppendMarkerLine(builder, markers[image]);
+            }
+
+            blocks.Add(new BlockText(block.Index, block.LocatorStart, block.LocatorEnd, builder.ToString().TrimEnd('\n')));
         }
 
         return blocks;
+    }
+
+    private static string FormatImageMarker(ExtractedImage image, int index, int total)
+    {
+        var orderSuffix = total > 1
+            ? $"｜本处第 {index + 1}/{total} 张（按原文顺序）"
+            : string.Empty;
+        var caption = image.Metadata.Caption?.Trim();
+        return !string.IsNullOrWhiteSpace(caption)
+            ? $"【图：{caption}】【图片ID：{image.Metadata.ImageId}{orderSuffix}】"
+            : $"【图片ID：{image.Metadata.ImageId}{orderSuffix}｜未生成描述】";
+    }
+
+    private static void AppendMarkerLine(StringBuilder builder, string marker)
+    {
+        if (builder.Length > 0 && builder[^1] != '\n')
+        {
+            builder.Append('\n');
+        }
+
+        builder.Append(marker).Append('\n');
     }
 
     private static List<string> CreateChildTexts(string parentText)
