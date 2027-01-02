@@ -189,7 +189,9 @@ public sealed class AgentDebugTests : IDisposable
         Assert.Equal("answer", call.ResponseText);
         Assert.False(call.Cancelled);
         Assert.Null(call.Error);
-        Assert.Contains(call.Messages, message => message.Role == "user" && message.Text == "hello");
+        var userMessage = Assert.Single(call.Messages, message => message.Role == "user" && message.Text == "hello");
+        Assert.Empty(userMessage.NonTextContents);
+        Assert.False(userMessage.HasNonTextContents);
         Assert.Contains("普通模式系统提示词", call.Options.Instructions ?? string.Empty);
         Assert.Contains(call.Options.Tools, tool => tool.Name == "dummy_tool");
         Assert.Equal(0.5f, call.Options.Temperature);
@@ -228,7 +230,7 @@ public sealed class AgentDebugTests : IDisposable
 
         var later = trace.ModelCalls[^1];
         Assert.Contains(later.Messages, message =>
-            message.Contents.Any(c => c.Type == "functionResult" && c.ResultText != null && c.ResultText.Contains("tool:abc")));
+            message.NonTextContents.Any(c => c.Type == "functionResult" && c.ResultText != null && c.ResultText.Contains("tool:abc")));
         Assert.Contains("final answer", trace.FinalOutput ?? string.Empty);
         var assistantEvent = Assert.Single(trace.Events, e => e.Kind == "AssistantText");
         Assert.Equal("final answer", assistantEvent.Text);

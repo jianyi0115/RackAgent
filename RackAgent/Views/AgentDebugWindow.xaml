@@ -76,7 +76,7 @@
 
         <Grid Grid.Row="2">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="320" />
+                <ColumnDefinition Width="230" />
                 <ColumnDefinition Width="12" />
                 <ColumnDefinition Width="*" />
             </Grid.ColumnDefinitions>
@@ -93,7 +93,8 @@
                         <ListBox.ItemTemplate>
                             <DataTemplate>
                                 <StackPanel Margin="4,4">
-                                    <TextBlock Text="{Binding Title}" FontSize="13" Foreground="#0F172A" />
+                                    <TextBlock Text="{Binding Title}" FontSize="13" Foreground="#0F172A"
+                                               TextTrimming="CharacterEllipsis" />
                                     <TextBlock Text="{Binding Subtitle}" FontSize="11" Foreground="#64748B"
                                                TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
                                 </StackPanel>
@@ -374,12 +375,12 @@
                                                                             </Style>
                                                                         </TextBox.Style>
                                                                     </TextBox>
-                                                                    <ItemsControl ItemsSource="{Binding Contents}" Margin="0,4,0,0">
+                                                                    <ItemsControl ItemsSource="{Binding NonTextContents}" Margin="0,4,0,0">
                                                                         <ItemsControl.Style>
                                                                             <Style TargetType="ItemsControl">
                                                                                 <Setter Property="Visibility" Value="Visible" />
                                                                                 <Style.Triggers>
-                                                                                    <DataTrigger Binding="{Binding HasContents}" Value="False">
+                                                                                    <DataTrigger Binding="{Binding HasNonTextContents}" Value="False">
                                                                                         <Setter Property="Visibility" Value="Collapsed" />
                                                                                     </DataTrigger>
                                                                                 </Style.Triggers>

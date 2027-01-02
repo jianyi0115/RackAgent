@@ -218,6 +218,15 @@ public sealed class DebugMessageTrace
 
     [JsonIgnore]
     public bool HasContents => Contents.Count > 0;
+
+    /// <summary>消息正文已由 Text 聚合展示，界面不重复渲染普通文本 content。</summary>
+    [JsonIgnore]
+    public List<DebugContentTrace> NonTextContents =>
+        Contents.Where(content => !string.Equals(content.Type, "text", StringComparison.Ordinal)).ToList();
+
+    [JsonIgnore]
+    public bool HasNonTextContents => Contents.Any(content =>
+        !string.Equals(content.Type, "text", StringComparison.Ordinal));
 }
 
 public sealed class DebugContentTrace
