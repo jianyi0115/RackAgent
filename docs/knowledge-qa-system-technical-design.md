@@ -10,6 +10,7 @@
 > - 已实现：配置与设置界面（含存储类型、知识库读取模型、通用/读取模型思考开关）、JSON/SQLite/FTS5 三层存储与重建、DOCX/PDF 解析与扫描件检测、图片抽取与可选 caption、PageIndex 风格树生成与校验、父/子切块与超长叶子拆分、树导航与 BM25 文档初筛、零命中确定性拒答、`TextSearchProvider` 注入与过滤式会话历史、来源事件与来源卡片、Markdown 内嵌图片按图片 ID 渲染、底部文档引用单击打开原文档、文档启用/禁用及重建索引排除禁用文档、文档导入/删除/重组索引与校验、存储类型切换和 SQLite/BM25 降级清理。
 > - 可选增强项说明：`RenderPageImages`（Docnet.Core 逐页渲染）作为默认关闭的可选能力，配置字段已保留；当前版本配置为 `true` 时会跳过页面渲染并记录警告，不影响文本解析、嵌入图片抽取与问答主链路。其余设计内容已实现。
 > - 后续增量：按图片 ID 的 Markdown 图文混合输出、独立知识库读取模型与思考开关、并行文档导航/缓存优化、检索与生成状态分离、Agent 调试模式等，均已在此设计基础上补充实现。
+> - **待实现增量（2027-01-02 设计）：** §9.8 新增「知识库应用模式」三种 Strategy 实现：`fixed_pipeline`（当前已实现的固定流水线）、`conversational`（多轮对话编排）、`tool_calling`（通用工具调用，知识库查询作为一个只读工具）。当前代码仅实现 `fixed_pipeline`；`ApplicationMode` 配置、其余两种模式及本文相关增量条目均为待实现设计，不改变上述已实现基线。
 
 ---
 
@@ -65,7 +66,7 @@
 - 不做 Embedding / 向量检索 / reranker / Milvus；只保留 §12.4 的远期评估触发条件。
 - 不做按会话切换「普通 / 知识库」模式：一期是**应用级全局开关**；打开后所有会话都按知识库问答规则运行。
 - 不做会话级模型、导航模型与生成模型分离：两者共用全局默认模型。仅 caption 可选指定另一个已配置的模型。
-- 不在 QA 模式使用通用工具（时间、数学、文件、外部工具集）；也不新增「检索」类工具给模型自行决定调用。
+- 模式一 `fixed_pipeline` 与模式二 `conversational` 不在 QA 模式使用通用工具，也不让模型自行决定调用检索；模式三 `tool_calling` 是显式选择的通用工具调用模式：挂载已启用的通用工具，并把知识库查询作为一个只读 `AITool` 提供给模型（见 §9.8），但不把知识库做成 `IToolProvider` 工具集。
 - 不做表格结构还原、公式排版、图片 OCR、界面控件定位等深度文档理解。
 - 不做版本自动比较/合并、旧版自动回滚；不做云端同步；不做跨设备同步。
 - 不承诺 Word 的页码；不把 `temperature=0.1` 当作所有模型的固定值（采样参数按 `ModelCapabilities` 收敛）。
@@ -74,14 +75,17 @@
 
 | 编号 | 决策 | 理由 |
 |---|---|---|
-| D1 | 知识库问答是 host 内置模式，不是 `IToolProvider` 工具集 | 每轮必须在模型调用前确定性检索；工具集按程序集反射加载、无 DI、需要人工确认开关，不适合此职责。 |
-| D2 | 检索先预检、再交给 `TextSearchProvider` 注入 | 预检能把“无命中”变成不调用 LLM 的确定性拒答，并拿到结构化来源供 UI 持久化；Provider 负责注入；但 1.29.0 必须另配过滤式 `ChatHistoryProvider`（§9.5），否则注入消息会被写进会话并累积。 |
+| D1 | 知识库问答是 host 内置模式，不是 `IToolProvider` 工具集 | 知识库检索/导航需要 DI、存储与确定性编排，不适合作为外部工具集插件；模式三通过内部只读 `AITool` 暴露查询，也不实现 `IToolProvider`。 |
+| D2 | 模式一/二先预检、再交给 `TextSearchProvider` 注入；模式三由模型调用知识库工具 | 预检能把“无命中”变成不调用生成的确定性拒答，并拿到结构化来源供 UI 持久化；模式三按通用 Agent 的工具循环处理，证据由本轮 `EvidenceLedger` 收集；模式一/二仍需过滤式 `ChatHistoryProvider`（§9.5），否则注入消息会被写进会话并累积。 |
 | D3 | 全局默认模型同时做导航与生成，共享同一次构造的 `IChatClient` | 契合 RackAgent「全局唯一默认模型」；`AgentFactory` 已解析好提供商与凭证，直接复用，不写第二套密钥/端点。 |
 | D4 | JSON 是事实来源，SQLite / FTS 是派生索引 | WPF 单进程、单实例；避免两处事实不一致带来的修复负担；可随时重建，切层安全。 |
-| D5 | QA 模式不挂载通用工具，不使用用户 `SystemPrompt` | 保证“只基于知识库证据”的约束不被文件读取等工具或自定义提示词绕过；普通模式下两者照旧。 |
+| D5 | 模式一/二不挂载通用工具、不使用用户 `SystemPrompt`；模式三按通用工具调用模式挂载工具与用户提示词 | 模式一/二保证“只基于知识库证据”的约束不被文件读取等工具或自定义提示词绕过；模式三是显式选择的通用 Agent 模式，允许通用工具参与，但通过工具指引和来源账本尽量引导使用知识库；普通模式下两者照旧。 |
 | D6 | 引用作为结构化数据保存（元数据），不从模型答案反解析 | 模型可能漏标 `[n]`；真实检索来源需要独立记录才能可靠显示截图与追溯。 |
 | D7 | 层级用一个 `StorageType` 表达，不再保留多布尔开关 | 多个布尔/枚举开关可能互相矛盾；单值让非法组合不存在，非法值显式报错。 |
 | D8 | 文档定位符区分 PDF 页码与 Word 段落 | Word 的 OpenXML 没有可靠分页信息；假装有页码会误导引用。 |
+| D9 | 启用知识库后通过 `ApplicationMode` 选择三种应用模式，每种模式是一个 Strategy 实现 | 固定流水线、多轮编排和通用工具调用在 Agent 构造、工具挂载、检索触发、历史处理上差异很大；用策略隔离，避免 if/else 散落，也便于逐步演进和回归旧行为。 |
+| D10 | 三种模式共享存储、检索、证据格式、来源模型与公共运行时，模式只决定“如何编排一轮对话” | 避免复制解析/树导航/BM25/SQLite/图片/来源实现；共享基础设施统一修复（如只允许叶子证据、预算分配）。 |
+| D11 | 模式三把知识库查询封装为一个只读 `AITool`，由模型自主决定调用次数（有上限） | 满足通用工具调用场景，同时仍复用本地知识库的检索与来源能力；模式三不承诺“只基于证据拒答”，需在产品/UI 上明确其语义弱于模式一/二。 |
 
 ---
 
@@ -151,19 +155,27 @@ RackAgent.exe (WPF, 单进程, 单实例)
   → 用户看到答案正文 + 来源卡片 + 截图缩略图；下次提问重新检索
 ```
 
-### 3.4 两种运行模式
+### 3.4 普通模式与知识库应用模式
 
-| 项目 | 普通模式（默认，`KnowledgeQa.Enabled=false`） | 知识库问答模式（`Enabled=true`） |
+普通模式（`KnowledgeQa.Enabled=false`）保持既有行为；`Enabled=true` 时再按 `KnowledgeQa.ApplicationMode` 选择三种知识库应用模式之一（§9.8）。
+
+| 项目 | 普通模式（默认，`KnowledgeQa.Enabled=false`） | 知识库应用模式（`Enabled=true`，按 `ApplicationMode`） |
 |---|---|---|
-| Agent instructions | `AppSettings.SystemPrompt` | 内置固定 QA 指令（`KnowledgeQaPrompts.Instructions`）；`SystemPrompt` 不生效并在设置页提示 |
-| 工具 | 按已启用的 `ToolSetRegistry` 挂载，含确认包装 | 不挂载任何通用工具 |
-| 上下文提供者 | 无 | 一个 `TextSearchProvider`，只返回本轮检索结果 |
-| 检索 | 不执行 | 每次用户提问先预检，零命中固定拒答 |
+| Agent instructions | `AppSettings.SystemPrompt` | `fixed_pipeline` / `conversational`：内置 QA 指令；`tool_calling`：用户 `SystemPrompt` + 固定知识库工具使用指引 |
+| 工具 | 按已启用的 `ToolSetRegistry` 挂载，含确认包装 | `fixed_pipeline` / `conversational`：不挂载通用工具；`tool_calling`：挂载已启用通用工具 + 只读知识库查询工具 |
+| 上下文提供者 | 无 | `fixed_pipeline` / `conversational`：过滤式 `TextSearchProvider`；`tool_calling`：无 `TextSearchProvider`，走通用工具循环 |
+| 检索 | 不执行 | `fixed_pipeline`：单次预检、零命中固定拒答；`conversational`：查询理解 + 一次/有界补充检索；`tool_calling`：由模型按需调用知识库工具，可多次（有上限） |
 | 采样参数 | `ModelCapabilities.Build(Temperature, MaxOutputTokens)` | 同上（不硬编码 temperature） |
-| 会话历史 | 正常 | 有命中的轮次进入 `AgentSession`（证据注入消息须被过滤，见 §9.5）；零命中轮次只保存到会话文档/UI，不进入模型历史（见 §9.4）。切换模式不丢消息，沿用 `ExportSession → rebuild → Restore` |
-| 数据访问 | 不访问 knowledge 目录 | 读知识库；发送时触发检索 |
+| 会话历史 | 正常 | `fixed_pipeline`：沿用 §9.4/§9.5 语义；`conversational`：普通轮次（含零命中/澄清）全部进入模型历史，证据全文过滤；`tool_calling`：正常 Agent 工具/会话历史，知识库工具结果持久化前脱敏为来源引用 |
+| 数据访问 | 不访问 knowledge 目录 | 读知识库；按模式触发检索或工具调用 |
 
-模式是**应用级**的：保存设置后 `AgentService.ApplySettingsAsync` 重建 Agent。工具集的启用状态仍保存在设置里，只是 QA 模式下不挂载；切回普通模式即恢复。
+模式是**应用级**的：保存设置后 `AgentService.ApplySettingsAsync` 重建 Agent。工具集的启用状态仍保存在设置里，`fixed_pipeline` / `conversational` 下不挂载，切回 `tool_calling` 或普通模式时按规则恢复。
+
+| 知识库应用模式 | 模式 ID | 定位 | 是否默认 |
+|---|---|---|---|
+| 固定流水线（当前实现） | `fixed_pipeline` | 现有单次预检 → 证据注入 → 生成，确定性零命中拒答 | 是 |
+| 多轮编排 | `conversational` | 会话状态 + 查询重写 + 证据复用 + 有界补充检索 + 澄清；无通用工具 | 否 |
+| 通用工具调用 | `tool_calling` | 通用 Agent 工具循环，知识库查询作为一个只读 `AITool` | 否 |
 
 ---
 
@@ -341,12 +353,19 @@ BM25 参数：一期使用 FTS5 内置 `bm25(docs_fts)` 的默认值（SQLite �
 public sealed class KnowledgeQaOptions
 {
     public bool Enabled { get; set; } = false;            // 默认关闭，不影响普通模式
+    public string ApplicationMode { get; set; } = "fixed_pipeline"; // fixed_pipeline | conversational | tool_calling
     public string StorageType { get; set; } = "json";      // json | sqlite | sqlite_bm25
     public int TopKChapters { get; set; } = 3;             // 每次回答最多注入的父块数
     public int MaxCandidateDocs { get; set; } = 3;         // 树导航前最多候选文档数
     public int MaxNavigationDepth { get; set; } = 4;       // 树逐层下钻最大深度
     public int MaxNodesPerLevel { get; set; } = 24;        // 单次导航提示中最多展示的候选节点数
-    public int RecentTurns { get; set; } = 0;              // 0=仅本轮问题；可设 1-2 补全指代
+    public int RecentTurns { get; set; } = 0;              // 模式一：0=仅本轮问题；可设 1-2 补全指代
+    public int ConversationHistoryTurns { get; set; } = 3; // 模式二：查询理解使用的历史轮数 0-6
+    public bool EnableQueryRewrite { get; set; } = true;   // 模式二：是否使用查询理解/重写
+    public bool ReusePreviousEvidence { get; set; } = true;// 模式二：是否按引用复用上一轮证据
+    public int MaxSupplementalRetrievalRounds { get; set; } = 1; // 模式二：补充检索最大轮数 0-3
+    public bool EnableClarification { get; set; } = true;  // 模式二：信息不足时是否允许澄清提问
+    public int MaxKnowledgeToolCalls { get; set; } = 3;    // 模式三：单轮知识库工具调用上限 1-8
     public int MinImageSide { get; set; } = 80;            // 小于该边长（像素）的图片视为装饰
     public bool RenderPageImages { get; set; } = false;    // 可选：Docnet.Core 逐页渲染
     public ModelReference? CaptionModel { get; set; }      // null=不做 VLM caption；否则必须是已配置的视觉模型
@@ -355,12 +374,19 @@ public sealed class KnowledgeQaOptions
     public KnowledgeQaOptions Clone() => new()
     {
         Enabled = Enabled,
+        ApplicationMode = ApplicationMode,
         StorageType = StorageType,
         TopKChapters = TopKChapters,
         MaxCandidateDocs = MaxCandidateDocs,
         MaxNavigationDepth = MaxNavigationDepth,
         MaxNodesPerLevel = MaxNodesPerLevel,
         RecentTurns = RecentTurns,
+        ConversationHistoryTurns = ConversationHistoryTurns,
+        EnableQueryRewrite = EnableQueryRewrite,
+        ReusePreviousEvidence = ReusePreviousEvidence,
+        MaxSupplementalRetrievalRounds = MaxSupplementalRetrievalRounds,
+        EnableClarification = EnableClarification,
+        MaxKnowledgeToolCalls = MaxKnowledgeToolCalls,
         MinImageSide = MinImageSide,
         RenderPageImages = RenderPageImages,
         CaptionModel = CaptionModel?.Clone(),
@@ -380,12 +406,19 @@ public sealed class KnowledgeQaOptions
   "RackAgent": {
     "KnowledgeQa": {
       "Enabled": false,
+      "ApplicationMode": "fixed_pipeline",
       "StorageType": "json",
       "TopKChapters": 3,
       "MaxCandidateDocs": 3,
       "MaxNavigationDepth": 4,
       "MaxNodesPerLevel": 24,
       "RecentTurns": 0,
+      "ConversationHistoryTurns": 3,
+      "EnableQueryRewrite": true,
+      "ReusePreviousEvidence": true,
+      "MaxSupplementalRetrievalRounds": 1,
+      "EnableClarification": true,
+      "MaxKnowledgeToolCalls": 3,
       "MinImageSide": 80,
       "RenderPageImages": false,
       "CaptionModel": null,
@@ -418,10 +451,12 @@ public sealed class KnowledgeQaOptions
 
 ### 6.4 校验与启用规则
 
+- `ApplicationMode` 归一化为小写，只接受 `fixed_pipeline`、`conversational`、`tool_calling`；其他值视为配置错误，**不静默回退到 `fixed_pipeline`**（默认值只在用户未配置时生效）。模式校验与 `StorageType` 共用“保存前 + 运行防御”两道校验；`Enabled=false` 时不影响普通模式运行，但配置值本身仍需合法。
 - `StorageType` 归一化为小写，只接受 `json`、`sqlite`、`sqlite_bm25`；其他值（含拼写错误）视为配置错误，**不静默降级成 json**。校验必须有两道：
   1. **保存前**：`SettingsViewModel.SaveAsync` 在 `_settingsStore.Save(settings)` 之前调用同一个 `KnowledgeQaOptions.Validate()`；失败时设置 `StatusMessage` 并 `return`，不保存、不关闭设置窗口。现有 `SaveAsync` 在 `_settingsStore.Save` 后无条件 `RequestClose(true)`，而 `AgentService.ApplySettingsAsync` 会捕获 AgentFactory 的异常而不重抛——只靠后者会出现“非法配置已写盘、窗口已关、Agent 却没建起来”。因此保存前校验是必须的，不能只写在 `ApplySettingsAsync`。
   2. **运行防御**：`AgentFactory` / `ApplySettingsAsync` 再校验一次（手改 `settings.json`、旧版本配置或代码调用时兜底）；非法时沿用现有行为由 `AgentService` 捕获为 `_lastError`，Agent 不可用并提示原因，直到修正。
 - `TopKChapters` ∈ [1, 5]；`MaxCandidateDocs` ∈ [1, 5]；`MaxNavigationDepth` ∈ [1, 6]；`MaxNodesPerLevel` ∈ [8, 64]；`RecentTurns` ∈ [0, 2]；`MinImageSide` ∈ [0, 512]。越界给出明确中文校验消息；保存前校验失败不落盘，不继续建 Agent。`SettingsWindow` 的保存失败必须留在窗口内（`RequestClose` 仅在保存且 `ApplySettingsAsync` 成功后触发；若同时把 `ApplySettingsAsync` 改为返回结果，以其成功为准）。
+- 新增模式相关范围：`ConversationHistoryTurns` ∈ [0, 6]；`MaxSupplementalRetrievalRounds` ∈ [0, 3]；`MaxKnowledgeToolCalls` ∈ [1, 8]。这些字段无论当前模式是否使用都必须合法并随 `Clone()` / 设置保存完整保留；模式一忽略 `ConversationHistoryTurns` 等模式二字段，模式三忽略 QA 严格拒答/历史过滤相关字段，但不得因字段闲置而丢失。
 - `Enabled=false` 时不做知识库初始化、不校验存储模式、不打开 SQLite；普通模式照旧。`Enabled=true` 时先做配置校验，再加载知识库并创建 QA 运行时；无任何 ready 文档是允许的（首个问题返回“未找到依据”，并提示先导入文档）。
 - `CaptionModel` 无效 / 不支持图片不使 `ApplySettingsAsync` 失败；它只是在入库 caption 阶段记录警告并跳过（caption 是可选增强）。但 `ProviderId` 对应的提供商/模型不存在时，UI 应在保存或入库时提示，避免静默误以为有 caption。
 - `ModuleFilter` 非空时只把这个模块的 `ready && active` 文档作为候选；默认 `null` 即全库。模块过滤是配置级功能，本期不单独做 UI 选择器。
@@ -644,6 +679,8 @@ Queued → Parsing → ExtractingImages → BuildingTree ─┐
 
 ## 9. 在线问答流程
 
+> 本节 §9.1–§9.7 描述共享检索/证据/来源链路，以及模式一 `fixed_pipeline` 的现行流程；启用知识库后的三种应用模式及其 Strategy 实现见 §9.8。模式二复用并扩展本节流程；模式三以工具调用替换注入与固定零命中短路。
+
 ### 9.1 触发与查询构建
 
 - `AgentService` 仅在当前 `AgentRuntime` 带 `KnowledgeQa`（即保存设置时 `Enabled=true` 且构建成功）时走新路径；否则完全走现有 `SendAsync` 分支。
@@ -696,7 +733,7 @@ Queued → Parsing → ExtractingImages → BuildingTree ─┐
 ### 9.4 证据装配与无命中短路
 
 - **装配**：按 `docId+nodeId` 去重（只含叶子，不存在祖先/后代同时命中的情况）、按导航排名排序；为每条分配从 1 开始的引用编号 `[n]`。如果合并后为空 → 无命中。
-- **零命中（确定性拒答）**：`KnowledgeQaRuntime.RetrieveAsync` 返回 `Sources.Count == 0` 时，`AgentService` **不调用 `RunStreamingAsync`、不调用任何工具、不消耗生成 token**，直接 `progress.Report(new AgentStreamEvent(AgentStreamEventKind.AssistantText, KnowledgeQaPrompts.NoEvidence))`。固定文案建议：
+- **零命中（确定性拒答，适用于模式一/二；模式三见 §9.8.5）**：`KnowledgeQaRuntime.RetrieveAsync` 返回 `Sources.Count == 0` 时，`AgentService` **不调用 `RunStreamingAsync`、不调用任何工具、不消耗生成 token**，直接 `progress.Report(new AgentStreamEvent(AgentStreamEventKind.AssistantText, KnowledgeQaPrompts.NoEvidence))`。模式二在允许澄清且属于约束缺失场景时，可先走澄清分支而不是固定拒答（§9.8.4）。固定文案建议：
   > 未在当前知识库中检索到与这个问题相关的依据，已停止作答。请补充文档名称、章节名、错误码或更具体的操作对象后重试。
   若库中没有任何 ready 文档，在文案后附“当前知识库为空，请先在「设置 → 知识库问答 → 打开知识库」中导入文档。”
 - **零命中的会话历史边界**：这一轮不调用 `RunStreamingAsync`，因此不经过 `ChatHistoryProvider`，`AgentSession` / `SessionJson` 中没有该问题与拒答。`MainViewModel` 仍把它作为普通用户消息 + 助手拒答消息保存到 `ConversationDocument.Messages`，重启后 UI 仍显示；但下一轮发给模型的历史里没有这一轮。要改变这一点需后续专门实现“无模型调用时手工写入 Agent 历史”，本期不做并以此语义写测试。`RecentTurns` 的检索缓冲在预检前更新，因此下一轮检索仍可利用上一轮零命中的用户问题（仅检索 query，不是模型历史）。
@@ -706,7 +743,9 @@ Queued → Parsing → ExtractingImages → BuildingTree ─┐
 
 ### 9.5 上下文注入（`TextSearchProvider`）
 
-- `AgentFactory` 在 QA 模式下用 `ChatClientAgentOptions` 构造 Agent，挂一个 `TextSearchProvider`；它的搜索委托不做第二次导航，只返回 `KnowledgeQaRuntime` 的本轮缓存结果（预检已经决定证据）。`SearchTime = TextSearchProviderOptions.TextSearchBehavior.BeforeAIInvoke`。若 MAF 在同一次 `RunStreamingAsync` 内因工具循环多次触发（本设计无工具，正常一次），委托仍返回同一份缓存，不重复查库/重复花导航 token。
+> 本节适用于模式一 `fixed_pipeline` 与模式二 `conversational` 的最终证据注入；模式三 `tool_calling` 不使用 `TextSearchProvider`，由模型调用知识库工具获得证据（§9.8.5）。
+
+- `AgentFactory` 在模式一/二的 QA 分支用 `ChatClientAgentOptions` 构造 Agent，挂一个 `TextSearchProvider`；它的搜索委托不做第二次导航，只返回 `KnowledgeQaRuntime` 的本轮缓存结果（预检或编排已经决定证据）。`SearchTime = TextSearchProviderOptions.TextSearchBehavior.BeforeAIInvoke`。若 MAF 在同一次 `RunStreamingAsync` 内因工具循环多次触发（本设计无工具，正常一次），委托仍返回同一份缓存，不重复查库/重复花导航 token。
 - 返回的 `TextSearchResult` 每条对应一个 `QaSource`：`Text` 是带编号头的父块全文（见下），`SourceName = $"{docTitle} · {sectionPath}"`，`SourceLink = $"knowledgeqa://{docId}/{nodeId}"`（仅作稳定标识，不必是可点击 URL；来源卡片由结构化数据生成）。
 - 注入文本头建议：
 
@@ -769,8 +808,299 @@ public sealed class KnowledgeQaSource
 4. `PersistedMessage` 追加 `public List<KnowledgeQaSource>? Sources { get; set; }`，用 `[JsonIgnore(Condition = WhenWritingNull)]` 保持旧会话文件体积/形状不变；`ConversationDocument.Version` 可升为 2（现有代码不校验 Version，旧文件照读）。`MainViewModel.BuildDocument` 复制 `message.Sources`，`ReplaceMessages` 还原。
 5. `QaSource` 是检索层内部结构（含父块全文 `Text` 与 `ImageIds`）；`KnowledgeQaSource` 是脱离全文、可持久化的展示快照，由前者映射（`Rank` 保留，`ImageIds` 解析成相对 `knowledge` 根的 `ImagePaths`，`Reason` 等仅诊断字段不持久化）。只持久化元数据（文档/节点/章节/定位符/相对图片路径），**不持久化父块全文**；来源卡片可以展示已保存的标题/章节/定位符和缩略图。旧会话（无 Sources）照常显示，没有来源区域。
 6. 截图：`ImagePaths` 解析为 `knowledge` 根的绝对路径；UI 用 `BitmapImage` 的 `CacheOption=OnLoad`（或等价加载方式）加载缩略图，避免文件锁；默认折叠，展开来源卡片再懒加载，限制每份来源的缩略图数量（如最多 4 张，更多给“查看全部”）。文件不存在（文档被删/移走）显示占位“原图已不可用”，不影响会话打开。点击可打开原图（若存在）。
-7. 引用编号 `[n]` 与 `KnowledgeQaSource.Rank` 一一对应；来源卡片按 Rank 排序。即使模型正文漏标/错标，来源列表仍展示真实检索结果；评测对错标计分。
-8. 取消/失败时：若尚未产生助手正文则没有 QaSources；已有部分文本时可选择不挂来源（本期简单：只在成功完成流后发 QaSources，取消轮次不展示截图，避免半截回答）。下一次提问重新检索。
+7. 引用编号 `[n]` 与 `KnowledgeQaSource.Rank` 一一对应；来源卡片按 Rank 排序。即使模型正文漏标/错标，来源列表仍展示真实检索结果；评测对错标计分。模式三可能在一轮内多次调用知识库工具，编号由本轮 `EvidenceLedger` 统一分配，来源事件按增量快照发出，见 §9.8.5。
+8. 取消/失败时：若尚未产生助手正文则没有 QaSources；已有部分文本时可选择不挂来源（本期简单：只在成功完成流后发 QaSources，取消轮次不展示截图，避免半截回答）。下一次提问重新检索。模式三在工具调用阶段已获得来源但用户取消生成时，是否保留已获得的来源卡片需按 §9.8.5 的约定处理（默认可展示已实际检索到的来源，取消只在正文未产生时收敛）。
+
+### 9.8 知识库应用模式（三种 Strategy 实现）
+
+#### 9.8.1 目标与边界
+
+启用知识库（`KnowledgeQa.Enabled=true`）时，通过 `KnowledgeQa.ApplicationMode` 选择知识库应用模式。三种模式共享入库、存储、检索器、树导航、Tokenizer、父/子块、图片元数据、来源模型与事件模型；差异集中在四件事：
+
+1. 如何构造 QA Agent（提示词、工具、上下文提供者、历史提供者）；
+2. 一轮对话如何决定是否检索、何时检索、检索几次；
+3. 证据如何注入或通过工具返回，以及零命中/澄清如何处理；
+4. 会话状态、模型历史与来源如何持久化。
+
+模式是应用级配置，切换后沿用现有 `ExportSession → 重建 Agent → RestoreSession` 流程。普通模式（`Enabled=false`）完全不进入本节的模式选择。
+
+| 模式 ID | 名称 | 定位 | 默认 |
+|---|---|---|---|
+| `fixed_pipeline` | 固定流水线（当前实现） | 保留现有单次预检 → 零命中固定拒答 → `TextSearchProvider` 注入 → 生成，行为零回归 | 是 |
+| `conversational` | 多轮编排 | 对话状态 + 查询理解/重写 + 上一轮证据复用 + 有界补充检索 + 澄清；不挂载通用工具 | 否 |
+| `tool_calling` | 通用工具调用 | 通用 Agent 工具循环：挂载已启用通用工具，并把知识库查询作为一个只读 `AITool` 交给模型自主调用 | 否 |
+
+约定：
+
+- 模式 ID 稳定、小写、可序列化，配置非法时中文报错且不静默回退。
+- 模式一/二仍然遵守“QA 模式不挂载通用工具、不使用用户 `SystemPrompt`、只基于证据作答”的约束；模式三是显式选择的通用工具调用模式，允许模型使用通用工具和自身知识，不承诺“无证据必拒答”，UI/设置页必须明确提示这一差异。
+- 共享检索栈修复（只允许叶子节点作为证据、内部节点只导航、证据预算多样化、父块不截断、图片/来源字段一致）对三种模式同时生效，不因模式不同复制一套检索实现。
+
+#### 9.8.2 设计模式与代码骨架
+
+采用 **Strategy（策略）+ Factory/Registry（工厂/注册表）+ Template Method/共享 Helper（公共模板/辅助）**：
+
+- 每个模式是 `IKnowledgeQaMode` 的一个独立实现，封装该模式的 Agent 构造和单轮执行逻辑；不在 `AgentService`/`AgentFactory` 中写 `switch (mode)` 堆叠业务分支。
+- `KnowledgeQaModeRegistry` 根据配置的 `ApplicationMode` 解析实现；未注册或非法 ID 在创建 Agent 前抛中文配置错误。
+- `KnowledgeQaModeBase` 提供公共能力：事件上报、来源转展示模型、证据格式化、`TextSearchProvider`/历史提供者构造、流式运行封装、错误映射、`EvidenceLedger` 管理等；具体模式只实现差异步骤。
+- **Agent 构造也属于策略的一部分**：模式一/二需要不挂工具 + QA 指令 + 注入提供者 + 过滤式历史提供者；模式三需要通用工具 + 知识库工具 + 用户提示词 + 普通历史。因此接口同时包含构建与执行两个职责，而不是只在 `SendAsync` 后分流。
+
+```csharp
+public interface IKnowledgeQaMode
+{
+    string Id { get; }
+
+    Task<AgentRuntime> CreateRuntimeAsync(
+        KnowledgeQaModeBuildContext context,
+        CancellationToken cancellationToken);
+
+    Task<KnowledgeQaTurnResult> ExecuteTurnAsync(
+        KnowledgeQaTurnContext context,
+        IProgress<AgentStreamEvent> progress,
+        CancellationToken cancellationToken);
+}
+
+public sealed class KnowledgeQaModeBuildContext
+{
+    public required AppSettings Settings { get; init; }
+    public required KnowledgeQaOptions Options { get; init; }
+    public required IChatClient GenerationClient { get; init; }
+    public required IChatClient RetrievalClient { get; init; }
+    public required KnowledgeQaRuntime QaRuntime { get; init; }
+    public required IToolSetRegistry ToolRegistry { get; init; }
+    public required IToolConfirmationService Confirmation { get; init; }
+}
+
+public sealed class KnowledgeQaTurnContext
+{
+    public required KnowledgeQaRuntime Qa { get; init; }
+    public required AgentRuntime Runtime { get; init; }
+    public required AppSettings Settings { get; init; }
+    public required KnowledgeQaOptions Options { get; init; }
+    public required string Input { get; init; }
+    public required ChatClientAgentRunOptions RunOptions { get; init; }
+    public required IChatClient GenerationClient { get; init; }
+    public required IChatClient RetrievalClient { get; init; }
+    public required ConversationSessionState SessionState { get; init; } // 宿主侧会话状态/持久化访问
+}
+
+public sealed record KnowledgeQaTurnResult(
+    KnowledgeQaTurnOutcome Outcome,          // Answered / NoEvidence / Clarified / Cancelled
+    IReadOnlyList<QaSource> Sources,
+    bool Degraded);
+```
+
+集成方式：
+
+- `AgentFactory.CreateAsync` 在 `settings.KnowledgeQa.Enabled=true` 时：创建共享 `KnowledgeQaRuntime` 与生成/导航/可选 caption 客户端，读取 `KnowledgeQaModeRegistry`，调用选中模式的 `CreateRuntimeAsync` 得到 `AgentRuntime`；`AgentRuntime` 持有模式实例（或模式 ID），不持有模式判断布尔值。
+- `AgentService.SendAsync` 检测到 `runtime.KnowledgeQa is not null` 时，把控制权交给 `runtime.KnowledgeQaMode.ExecuteTurnAsync`；`AgentService` 仍负责 `_isRunning`、调试记录、取消、通用异常兜底与结束清理，不关心模式内部流程。
+- `KnowledgeQaModeRegistry` 在 DI 中注册三种实现的单例/工厂；模式实现本身不持有单轮可变状态，单轮证据/缓存放在 `KnowledgeQaTurnContext` 或 `KnowledgeQaRuntime` 的每轮作用域中，避免并发串扰（当前单实例单轮运行，但接口按此约束设计）。
+- 现有 `StreamAgentUpdatesAsync`、`QaQueryBuilder`、`KnowledgeQaRetriever`、`TreeNavigator`、`KnowledgeQaPrompts` 等作为共享能力复用；`QaQueryBuilder` 仅模式一直接使用，模式二由 `QaQueryPlanner` 扩展，模式三不使用预检注入。
+
+#### 9.8.3 模式一：`fixed_pipeline`（当前行为基线）
+
+- **Agent**：QA 内置指令，不挂载任何通用工具，`TextSearchProvider(BeforeAIInvoke)` 注入本轮证据，过滤式 `InMemoryChatHistoryProvider` 过滤注入消息。
+- **单轮流程**：`QaQueryBuilder.Build(input, recentUserInputs, RecentTurns)` → 单次 `RetrieveAsync` → 零命中不调用生成模型并返回固定拒答（不进入 `AgentSession`，仅保存到会话文档/UI，见 §9.4）→ 有命中时发送 `QaSources` → `SetEvidence` → `RunStreamingAsync` → `ClearEvidence`。
+- **保留范围**：保持现有交互、提示词、工具为空、零命中与历史过滤语义，作为升级后的回归基线；不因为引入模式框架改变默认行为。
+- **适用场景**：单轮明确问题、低成本/低延迟优先、需要确定性“无证据拒答”的严格场景。
+
+#### 9.8.4 模式二：`conversational`（多轮编排）
+
+**目标**：在不放松证据约束、不挂载通用工具的前提下，支持多轮会话的指代消解、连续追问、步骤续写、跨章节/跨文档比较、必要澄清和“发现不够时再查一次”。
+
+**Agent 构造**：与模式一相同的 QA 指令（追加多轮边界规则）+ 无通用工具 + `TextSearchProvider` 注入本轮合并后的证据 + 过滤式历史提供者；`AgentService` 传入原始用户输入，重写查询只用于检索。
+
+**1）会话级 QA 状态**
+
+在会话文档中持久化轻量状态（只存元数据，不存父块正文）：
+
+```csharp
+public sealed class ConversationQaState
+{
+    public string? ActiveTopic { get; set; }
+    public List<string> ActiveDocIds { get; set; } = new();
+    public string? ActiveModule { get; set; }
+    public string? ActiveVersion { get; set; }
+    public List<EvidenceRef> RecentEvidenceRefs { get; set; } = new();
+    public string? PendingClarification { get; set; }
+    public KnowledgeQaTurnOutcome LastOutcome { get; set; }
+}
+
+public sealed class EvidenceRef
+{
+    public string DocId { get; set; } = string.Empty;
+    public string NodeId { get; set; } = string.Empty;
+    public int LastUsedTurn { get; set; }
+}
+```
+
+- 旧会话无该字段时按空状态处理，不报错。
+- `ActiveDocIds` 默认作为候选排序的**软偏好**；只有用户明确说“这份文档/这个版本/只看……”时才作为硬约束。
+- 主题切换（用户提出明显新问题、提到其他文档/产品/模块）时清空旧活动文档和旧证据引用；比较类意图允许同时保留多个活动文档。
+
+**2）查询理解与重写**
+
+`QaQueryPlanner` 使用知识库读取模型（`RetrievalModel`，未配置则默认模型）输出严格 JSON；解析失败或超时回退到确定性的 `QaQueryBuilder` 拼接，不阻断提问。输入包括：当前输入、最近 `ConversationHistoryTurns` 轮用户/助手消息、`ConversationQaState`、上一轮结果类型。输出示例：
+
+```json
+{
+  "resolvedQuery": "TotalChrom 安装 Part 2 Load the TotalChrom Software 的具体步骤",
+  "intent": "follow_up",
+  "needsRetrieval": true,
+  "reusePreviousEvidence": false,
+  "constraints": {
+    "docId": "dddaa411...",
+    "module": null,
+    "version": null,
+    "sectionPath": "Part 2"
+  },
+  "topicShift": false,
+  "clarificationQuestion": null
+}
+```
+
+意图至少区分：`new_question`、`follow_up`、`compare`、`document_lookup`、`meta`（切换文档/模块/重置主题）、`clarify`、`out_of_scope`。约束包括：文档 ID/标题、模块、版本、章节路径、错误码/参数名等。低延迟优化：会话无历史且输入不含明显指代时，可直接使用原始输入并跳过规划调用；含“它/这个/第二步/刚才/另一份”或多轮历史时启用重写。
+
+**3）一轮执行流程**
+
+```text
+用户输入
+  → 读取 ConversationQaState + 最近历史
+  → QueryPlanner（重写查询、识别意图/约束/主题切换）
+  → 是否需检索 / 是否复用旧证据 / 是否需要澄清
+  → 初始检索（若需要）
+  → 证据充分性评估 + 有界补充检索（0..MaxSupplementalRetrievalRounds）
+  → 合并/去重证据，更新 EvidenceLedger 与 ConversationQaState
+  → 若仍无证据：确定性拒答（或已有明确澄清场景则返回澄清）
+  → TextSearchProvider 注入合并证据
+  → RunStreamingAsync（原始输入 + 会话历史）
+  → QaSources 事件 + 持久化状态/来源引用
+```
+
+**4）上一轮证据复用**
+
+- 当意图为 `follow_up` 且当前问题明显指向上一轮内容时，先从 `RecentEvidenceRefs` 按 `docId/nodeId` 从 JSON/SQLite 仓储重新读取父块并加入本轮证据；不为全文写入会话。
+- 文档/节点仍存在则复用并参与当前轮编号；已被删除/禁用/归档则标记不可用，必要时重新检索。
+- 证据引用只保留最近 1–2 轮（或按配置/主题切换清理），避免无限累积；`ConversationHistoryTurns` 控制用于理解的文本历史，不保存证据全文。
+
+**5）有界补充检索循环**
+
+- 默认最多 `MaxSupplementalRetrievalRounds=1`（范围 0–3）。每一轮由评估器根据问题、会话上下文和当前已得证据的目录级摘要/标题，输出：
+
+```json
+{
+  "sufficient": false,
+  "missing": "缺少 Part 2 的具体安装步骤",
+  "supplementaryQueries": ["TotalChrom Part 2 Load the TotalChrom Software 安装步骤"],
+  "targetDocId": "dddaa411..."
+}
+```
+
+- 补充检索调用同一个 `KnowledgeQaRetriever`，支持查询、目标文档、目标节点、排除已得节点、模块/文档约束与证据预算；仍走 BM25 初筛 + 树导航，仍只返回叶子父块。
+- 停止条件：评估为足够、没有新增有效节点、达到最大补充轮数、达到调用/字符预算、用户取消。补充检索的中间过程只向 UI 发 `Status`（如“正在补充检索…”），不向用户流式输出中间答案。
+- 若评估仍不足且存在可消歧信息缺失（如多个版本/文档歧义），且 `EnableClarification=true`，返回结构化澄清问题；否则按内置指令说明依据不足或走无命中拒答。
+
+**6）证据装配与预算**
+
+- 合并来源：本轮新检索 + 复用旧证据 + 补充检索，按 `docId+nodeId` 去重；排序优先级建议为：本轮补充/初始高排名命中、上一轮复用证据、其余。
+- 多样性保底：多个候选文档时，为高排名候选文档保留最低配额，避免一个文档的父块先占满 `MaxEvidenceChars` 导致后续文档全部被跳过；但总量仍受 `TopKChapters` 与 `MaxEvidenceChars` 限制。
+- 仍整块保留叶子父块，不截断；单个叶子父块超过预算时跳过并记录日志；坏数据导致无完整父块时按无命中处理。
+- 每轮重新分配 `[1]..[n]` 给本轮合并证据，内部以稳定 `docId/nodeId` 保留映射；复用的旧来源同样生成来源卡片，并可标记“沿用上一轮资料”。
+
+**7）历史、零命中与澄清**
+
+- 模式二要求宿主可控历史：正常问答、零命中固定拒答、澄清提问、文档列表回答都作为普通用户/助手消息进入模型历史；只过滤 `TextSearchProvider` 注入的证据消息，证据全文仍不进入 `SessionJson`。
+- 零命中轮次虽然不调用生成模型，仍把“问题 + 固定拒答”追加到宿主历史并记录 `LastOutcome=NoEvidence`；澄清轮次记录 `LastOutcome=Clarified` 与 `PendingClarification`，下一轮用户回答可继续该澄清。
+- 用户取消轮次按现有语义处理，不写入虚假完整回答；状态记录为 `Cancelled`，不把半截答案当成依据。
+- 生成指令追加多轮边界：历史仅用于理解指代与延续任务，事实性结论必须来自本轮参考资料；不得凭上一轮回答记忆补造缺失细节。
+
+**8）模式二诊断/调试**
+
+调试记录增加：模式 ID、重写前后查询、意图/约束、是否复用旧证据、补充检索轮次与每次查询、评估结果、最终证据与零命中/澄清原因；不把 API Key 或完整证据重复写入日志。UI 状态可从“正在理解问题 → 正在检索知识库 → 正在补充检索 → 正在生成回答”按阶段推进。
+
+#### 9.8.5 模式三：`tool_calling`（通用工具调用，知识库查询作为一个工具）
+
+**目标**：把知识库查询作为通用 Agent 的一个只读工具，由模型根据问题和工具结果自主决定是否调用、调用几次；同时保留已有通用工具集、确认机制、会话与调试能力。该模式是“通用工具调用”语义，不等同于模式一/二的严格证据拒答模式。
+
+**Agent 构造**：
+
+- 指令：使用 `AppSettings.SystemPrompt`（为空时使用既有默认/内置系统提示），再追加固定 `KnowledgeQaPrompts.ToolCallingGuidance`，说明：涉及本地知识库文档时优先调用 `knowledge_query`；使用其返回资料时按返回编号 `[n]` 引用；工具无结果时不要编造；通用工具按现有确认规则使用。
+- 工具：按现有 `ToolSetRegistry` 挂载已启用且 `Loaded` 的工具集（继承 `ConfirmingAIFunction` 规则），并**额外**挂载一个只读知识库查询 `AITool`。通用工具与知识库工具是**并存关系，不是二选一**：现有工具集的启用状态、确认开关和设置页「工具」Tab 的配置保持不变；知识库工具由宿主直接创建，不进入 `ToolSetRegistry` / `ToolSetDefaults`，不改变工具集配置；即使所有通用工具都禁用，只要 `tool_calling` 模式启用，`knowledge_query` 仍挂载。知识库工具默认不需要用户确认（只读；如需策略可配置），通用工具仍按各自 `RequireConfirmation` 执行确认，确认流程沿用现有 `ConfirmingAIFunction`。
+- 上下文提供者：不使用 `TextSearchProvider` 与 QA 严格注入；走通用工具调用循环。会话历史使用普通 Agent 历史；通用工具与知识库工具调用结果由 MAF 处理。
+
+**知识库工具契约**（单一工具，名称以 `KnowledgeQaPrompts`/常量冻结）：
+
+```text
+name: knowledge_query
+description: 查询本地知识库文档，返回带引用编号的原文证据、来源元数据（文档/章节/页码或段落）与可引用图片。
+parameters:
+  query: string（必填，检索问题/关键词/错误码）
+  docId?: string（可选，限定文档）
+  module?: string（可选，模块过滤，仍受配置 ModuleFilter 约束）
+  topK?: integer（可选，1..5，默认 TopKChapters）
+```
+
+- 实现：工具委托校验参数、裁剪上限，复用 `IKnowledgeQaRetriever`/仓储，必要时扩展 `RetrievalRequest` 支持文档/模块/节点约束；返回格式化文本证据（与 §9.5 注入资料头类似，含 `[资料 n]`、文档、章节、定位、父块原文、可引用图片列表）以及宿主侧结构化 `QaSource` 元数据。
+- 知识库工具仍遵守安全边界：只读、只访问知识库当前 `ready && isActive && isEnabled` 文档；`ModuleFilter` 是配置级硬过滤；查询 token 走 tokenizer，不把用户原文拼入 FTS `MATCH`；不回传服务器路径/密钥。
+- 模型若多次调用，允许用不同 query/docId/topK 继续查；超过 `MaxKnowledgeToolCalls` 后工具返回“已达到本轮知识库查询次数上限，请基于现有结果回答或说明不足”，并记住不再执行额外检索；总工具循环也应有上限（如 `MaxToolCallRounds`）防止异常模型死循环。取消信号传给工具内部检索/导航调用。
+
+**证据账本与引用编号**：
+
+- 每次用户轮次创建 `EvidenceLedger`：以 `docId+nodeId` 为键，按首次返回顺序分配全局 `[资料 n]`；重复命中的节点复用同一编号，不重复注入。
+- 每次 `knowledge_query` 返回该次新增/命中的资料编号与文本；同一轮多次工具调用共享账本。`topK`/`MaxEvidenceChars` 上限按总账本控制，避免多轮工具调用无限膨胀。
+- `QaSources` 事件在模式三中按**增量快照**发送：每完成一次知识库工具调用后发送当前账本全量来源（或至少新增来源的增量事件，UI 以 `docId/nodeId` 去重合并）；最终生成完成/取消再按约定收敛。`Rank` 与账本编号一致，`MainViewModel` 需支持更新当前助手消息的来源列表。
+- 来源卡片、图片解析、会话持久化沿用 §9.7 的 `KnowledgeQaSource` 元数据链路；若模型未引用某条工具返回证据，来源列表仍展示本轮实际检索到的资料，评测时可统计“检索到但未引用”的比例。
+
+**零命中/工具失败**：
+
+- 知识库工具无命中时返回明确文本（例如“知识库未检索到相关依据……”）作为工具结果，不抛出 UI 错误；模型可在次数上限内改写查询重试，或基于通用工具/自身知识继续回答。
+- 检索异常/导航异常转为工具可读错误结果（或按现有 Agent 错误事件策略），不伪造证据；记录调试状态，便于区分“无命中”“检索失败”“模型未调用工具”。
+- 不执行模式一/二的固定拒答短路；是否提示“知识库无依据”由模型按工具指引与系统提示决定。为避免误导，模式三的 UI 状态/设置页必须提示“该模式允许模型使用通用工具与模型知识，证据约束弱于固定流水线/多轮编排”。
+
+**历史持久化与证据不落盘**：
+
+- 通用 Agent 的会话历史可能包含工具调用/工具结果消息。知识库工具返回的父块全文不得长期写入 `SessionJson`：通过自定义 `ChatHistoryProvider` / 存储过滤器（在 P0 用真实 1.29.0 对象验证 tool call 与 tool result 的关联字段）在**存储输入/输出响应消息**时，把知识库工具结果替换为紧凑占位（如工具名 + 命中的 `docId/nodeId` 列表 + “已省略证据全文”），保留当前请求内的完整工具结果供模型推理；或等价地在会话导出前脱敏并在恢复时按引用重建。
+- 普通通用工具的结果按现有普通模式语义保存；`ConversationDocument.Messages` 仍只持久化用户/助手消息与结构化 `Sources`，不存父块全文/图片字节。
+- 模型可在下一轮再次调用 `knowledge_query` 检索旧内容，不依赖会话中保存的证据全文。
+
+#### 9.8.6 三种模式共享能力与差异矩阵
+
+| 能力/行为 | `fixed_pipeline` | `conversational` | `tool_calling` |
+|---|---|---|---|
+| Agent instructions | 内置 QA 指令 | 内置 QA 指令 + 多轮边界 | 用户 `SystemPrompt` + 知识库工具指引 |
+| 通用工具 | 不挂载 | 不挂载 | 按已启用 `ToolSetRegistry` 挂载 + 确认包装 |
+| 知识库工具 | 无 | 无 | `knowledge_query` 只读 `AITool` |
+| 检索触发 | 每轮一次预检 | 查询理解后初始检索 + 有界补充检索 | 模型按需调用，0..N 次（有上限） |
+| 证据注入 | `TextSearchProvider` | `TextSearchProvider`（合并证据） | 工具结果返回，账本收集，无注入 Provider |
+| 多轮会话状态 | 无（仅 `RecentTurns` 输入拼接） | `ConversationQaState` + `EvidenceRef` | 普通 Agent 历史（知识库结果脱敏） |
+| 上一轮证据复用 | 否 | 是（按引用恢复） | 模型再次调用工具（或宿主缓存可选，非必须） |
+| 零命中 | 固定拒答、不调用生成 | 固定拒答或澄清（按配置/场景） | 工具返回无命中，模型决定重试/回答 |
+| 来源卡片 | `QaSources` 流前发送 | `QaSources` 流前发送（合并/复用来源） | `QaSources` 按工具调用增量更新 |
+| 证据全文持久化 | 不写入会话 | 不写入会话 | 知识库工具结果存储前脱敏为引用 |
+| 证据约束强度 | 强（仅证据） | 强（仅证据 + 多轮理解） | 弱（通用工具/模型知识可用，引导优先用知识库） |
+
+共享基础规则对三者一致：JSON 为事实源、SQLite/BM25 派生、只保留叶子父块作为证据、内部节点只导航、父块不截断、BM25 安全查询、图片/来源元数据模型、`AppSettings.Clone`/设置保存闭环、`ModelCapabilities` 采样参数收敛。
+
+#### 9.8.7 会话状态、持久化与模式切换
+
+- `ConversationDocument` 增加可选 `QaState`（`ConversationQaState`，camelCase，旧会话缺省为空）；`PersistedMessage.Sources` 继续保存来源元数据。模式一只需现有字段；模式二同时保存 `QaState`；模式三主要使用消息与普通 Agent 会话。
+- 模式切换（保存设置或重建 Agent）沿用 §3.4/§10.3 的 `ExportSession → 重建 → RestoreSession`：UI 会话消息始终保留；若目标模式的 Agent 会话格式/工具历史不兼容导致 `DeserializeSessionAsync` 失败，降级为新会话并继续显示 UI 消息，不丢用户可见对话；模式二的 `QaState` 保留，下一轮可基于它重建检索上下文（必要时清空活动文档与证据引用，避免跨模式误用）。
+- 模式一/二的历史过滤：只过滤 `TextSearchProvider` 注入消息；模式二零命中/澄清轮次按 §9.8.4 进入普通历史，模式一保持 §9.4 现有语义。
+- 模式三的工具历史脱敏必须在 `SerializeSessionAsync`/持久化路径上验证 `SessionJson` 不含父块全文；图片仍只存元数据/路径。
+
+#### 9.8.8 UI、配置与调试
+
+- `SettingsWindow → 知识库问答` Tab 增加“应用模式”下拉框（三项及一句话说明：当前固定流水线/多轮编排/通用工具调用），并随模式显示相关参数（或标注高级参数在 `settings.json` 配置）；保存时先校验 `ApplicationMode` 与所有范围，再走现有保存/重建闭环。
+- 主窗口 QA 徽标显示当前模式，如“知识库问答 · 固定流水线”“知识库问答 · 多轮编排”“知识库问答 · 通用工具调用”；模式三可显示知识库工具调用状态（沿用 ToolCall/ToolResult 事件）。
+- 模式三来源卡片需要支持增量更新/合并；模式二状态栏按阶段更新；来源卡片仍按 `Rank` 展示，旧会话无 `Sources` 照常打开。
+- 调试轨迹记录 `ApplicationMode`、模式二查询计划/补充检索/澄清/证据复用、模式三工具调用列表与知识库工具命中来源，便于按模式回归和对比调用成本；日志不记录密钥。
+
+#### 9.8.9 验收门槛（详见 §14.5）
+
+- 模式一：现有全部测试与基线行为不回归；默认配置未显式设置 `ApplicationMode` 时仍为 `fixed_pipeline`。
+- 模式二：多轮追问（“第二步呢”“这个错误码怎么办”）检索重写命中；零命中/澄清进入历史且证据全文不进入 `SessionJson`；无证据时仍不调用生成或返回澄清；证据复用不依赖会话保存正文。
+- 模式三：启用通用工具 + 知识库工具时可调用 `knowledge_query`；多次调用来源编号去重/连续；工具结果正文不出现在 `SessionJson`；零命中工具结果可被模型处理；工具调用次数上限生效。
+- 模式校验与设置保存：非法 `ApplicationMode` 不落盘、不静默回退；保存其他设置不丢模式及模式字段；旧 `settings.json` 无该字段时继承默认 `fixed_pipeline`。
 
 ---
 
@@ -785,6 +1115,10 @@ RackAgent.sln
 │    Ingestion\    KnowledgeQaIngestor.cs / ImageExtractor.cs / ImageCaptioner.cs / TreeBuilder.cs / Chunker.cs
 │    Storage\      FileJsonStorageLayer.cs / SqliteStorageLayer.cs / SqliteBm25StorageLayer.cs / KnowledgeQaCatalog.cs
 │    Retrieval\    KnowledgeQaRetriever.cs / TreeNavigator.cs / QaQueryBuilder.cs / KnowledgeQaTokenizer.cs
+│    Modes\        IKnowledgeQaMode.cs / KnowledgeQaModeBase.cs / KnowledgeQaModeRegistry.cs
+│                  FixedPipelineQaMode.cs / ConversationalQaMode.cs / ToolCallingQaMode.cs
+│    Modes\Conversational\  QaQueryPlanner.cs / ConversationQaState.cs / EvidenceRef.cs
+│    Modes\Tools\   KnowledgeQueryTool.cs / EvidenceLedger.cs / QaToolHistorySanitizer.cs
 │    Prompts\      KnowledgeQaPrompts.cs / TreePrompts.cs / CaptionPrompts.cs
 ├─ RackAgent\                                # 既有宿主（net10.0-windows）
 │    Models\KnowledgeQaOptions.cs / KnowledgeQaSource.cs / AgentStreamEvent.cs / AppSettings.cs / ConversationSnapshot.cs
@@ -846,6 +1180,8 @@ public interface IStorageLayer
 
 `DocumentBundle` 是 `Info + Tree + Chunks + Images + SourceFile` 的聚合。`StoragePipeline` 构造时按 `StorageType` 组装：`json` → `[FileJson]`；`sqlite` → `[FileJson, Sqlite]`；`sqlite_bm25` → `[FileJson, Sqlite, SqliteBm25]`。`SqliteBm25` 的写入/重建不能独立于前两层（组合工厂只从 `StorageType` 生成，所以天然满足依赖）。`IStorageLayer` 提供 `RebuildAsync` 与启动校验（见 §5.6），不提供独立的 `ValidateAsync`。
 
+知识库应用模式的契约与工厂见 §9.8.2：`IKnowledgeQaMode`、`KnowledgeQaModeBuildContext`、`KnowledgeQaTurnContext`、`KnowledgeQaTurnResult`、`KnowledgeQaModeRegistry`。`IKnowledgeQaRetriever` 需要扩展可选的 `RetrievalRequest`（查询、文档/模块约束、目标节点、排除节点、TopK、预算），三个模式共用同一实现；模式二/三的规划与账本能力分别放在 `Modes\Conversational` 与 `Modes\Tools`，不污染存储层。
+
 ### 10.3 `AgentFactory` 与 `TextSearchProvider`（按当前 1.29.0 真实 API）
 
 当前：
@@ -859,7 +1195,7 @@ var session = await agent.CreateSessionAsync(cancellationToken);
 return (agent, session);
 ```
 
-示意（QA 开启分支；普通模式保持上面的现有路径）：
+示意（模式一 `fixed_pipeline` 的 Agent 构造；模式二同样使用无工具 QA Agent + 注入/过滤历史但由编排器准备合并证据；模式三改用通用工具 + 知识库 `AITool` + 用户提示词，见 §9.8.5；普通模式保持上面的现有路径）：
 
 ```csharp
 if (settings.KnowledgeQa.Enabled)
@@ -913,7 +1249,7 @@ if (settings.KnowledgeQa.Enabled)
 - **1.29.0 的 `ChatClientAgentOptions` 本身没有 `Instructions` / `Tools` 属性**（经程序集反射核对）：它们位于 `ChatClientAgentOptions.ChatOptions`（`Microsoft.Extensions.AI.ChatOptions.Instructions` / `Tools`）上。现有 `AsAIAgent(name, instructions, tools)` 重载会在内部把这些值放进 `ChatOptions`；手工用 options 构造时不要把 `Instructions` 直接写在 `ChatClientAgentOptions` 上，否则编译不过。`ChatClientAgentRunOptions` 只带 temperature/maxTokens；按现有代码，运行期与 Agent 级 ChatOptions 会合并且指令生效（既有 `AsAIAgent(name…)+RunOptions` 已如此），实施时以 spike 再确认。
 - `TextSearchProvider` 的具体注入格式（`ContextPrompt`、`ContextFormatter`、`CitationsPrompt` 的实际行为）在实施第 0 步要做一个最小 spike 用真实模型验证；如果 `TextSearchResult.Text` 已被 Provider 追加固定模板，应按实际行为调整 `KnowledgeQaPrompts` 文案，但**不得改变“预检决定证据、Provider 只负责注入”的分工**。
 - `IChatClient` 实例同时用于 `KnowledgeQaRetriever` 与 Agent。导航在 `RunStreamingAsync` 之前调用，单实例串行使用；`AgentService` 的 `_isRunning` 确保同一时刻只有一个运行。若未来改为并发会话，需另建每轮运行作用域，不能共享 `qa` 缓存。
-- `AgentService` 中 `_agent/_session` 改由 `AgentRuntime` 持有（或将 `KnowledgeQaRuntime` 作为独立字段但同生命周期重建）。`IAgentFactory.CreateAsync` 返回类型从 tuple 改为 `AgentRuntime`（同步改 `IAgentFactory` 接口及调用点）。
+- `AgentService` 中 `_agent/_session` 改由 `AgentRuntime` 持有（或将 `KnowledgeQaRuntime` 作为独立字段但同生命周期重建）。`IAgentFactory.CreateAsync` 返回类型从 tuple 改为 `AgentRuntime`（同步改 `IAgentFactory` 接口及调用点）。启用知识库时，`AgentFactory` 不再直接写死 QA 分支，而是通过 `KnowledgeQaModeRegistry` 调用所选 `IKnowledgeQaMode.CreateRuntimeAsync`；`AgentService.SendAsync` 把 QA 轮次委托给 `runtime.QaMode.ExecuteTurnAsync`。模式一实现保持本节与 §9.1–§9.7 的现有构造/流程；模式二/三按 §9.8 构造各自的 Agent 与执行流程。
 - 模型能力参数仍由 `AgentService._runOptions` 提供；`ChatClientAgentRunOptions(_runOptions.Clone())` 不变。导航调用直接 `IChatClient.GetResponseAsync`（或等价）；**不需要也不应强塞 temperature**，导航与生成都遵循同一能力收敛规则。导航可只设 `MaxOutputTokens`（需在 spike 复核）；不在本稿写死数值。
 
 ### 10.4 `TreeNavigator` 与提示词约束
@@ -960,8 +1296,12 @@ cmd.Parameters.AddWithValue("$limit", limit);
 | `Models/AgentStreamEvent.cs` | 增加 `AgentStreamEventKind.QaSources`；记录追加 `IReadOnlyList<KnowledgeQaSource>? Sources = null`（放最后，保持现有调用兼容） |
 | `Models/KnowledgeQaSource.cs`（新） | §9.7 的可序列化来源模型 |
 | `Models/ConversationSnapshot.cs` | `PersistedMessage` 增加 `Sources`（可空、camelCase 序列化时 `WhenWritingNull`） |
-| `Models/ConversationDocument.cs` | `Version` 新文档写 2；旧 Version=1 仍能反序列化（可选） |
-| `Services/AgentService.cs` | `_agent/_session` → `AgentRuntime`；`SendAsync` QA 分支：状态事件→预检→零命中短路→缓存→RunStreamingAsync→QaSources；`finally` 清缓存；Reset/Restore/Switch 清最近提问缓冲；其余逻辑不变 |
+| `Models/ConversationDocument.cs` | `Version` 新文档写 2；旧 Version=1 仍能反序列化（可选）；新增知识库应用模式增量：可选 `QaState`（`ConversationQaState`，旧会话缺省为空） |
+| `Models/KnowledgeQaOptions.cs` | 增加 `ApplicationMode` 及模式二/三配置字段与校验/Clone；模式 ID 常量集中定义 |
+| `Services/AgentService.cs` | `_agent/_session` → `AgentRuntime`；QA 分支委托 `IKnowledgeQaMode.ExecuteTurnAsync`（模式一保留现有预检/零命中/缓存/流式流程）；`finally` 清缓存；Reset/Restore/Switch 清最近提问缓冲并通知模式状态；其余逻辑不变 |
+| `Services/AgentFactory.cs` / `KnowledgeQaRuntimeFactory.cs` | 新增 `KnowledgeQaModeRegistry` 解析；模式一/二构造无工具 QA Agent + 注入/过滤历史，模式三构造通用工具 Agent + `knowledge_query` 工具；具体见 §9.8.2 |
+| `RackAgent.KnowledgeQa/Modes/*`（新） | `IKnowledgeQaMode` 及三种模式实现、查询规划/会话状态、证据账本、知识库工具与工具历史脱敏 |
+| `ViewModels/MainViewModel.cs` | 处理模式三的增量 `QaSources` 快照（按 docId/nodeId 合并更新当前助手消息来源）；持久化 `ConversationDocument.QaState`；模式二/三状态文本展示；旧会话默认空状态 |
 | `ViewModels/ChatMessageViewModel.cs` | 增加 `Sources` 属性（可观察/通知） |
 | `ViewModels/MainViewModel.cs` | Progress 回调处理 `Status`（状态文本）与 `QaSources`（挂来源）；`BuildDocument` 写入 Sources；`ReplaceMessages` 恢复 Sources；旧会话无 Sources 时为空 |
 | `Views/MainWindow.xaml` | 助手消息模板中增加来源卡片 `ItemsControl`（视觉树见 §11.3） |
@@ -978,6 +1318,11 @@ builder.Services.AddSingleton<IKnowledgeQaIngestor, KnowledgeQaIngestor>();
 builder.Services.AddSingleton<IKnowledgeQaLibrary, KnowledgeQaLibrary>();
 builder.Services.AddSingleton<IKnowledgeQaRetriever, KnowledgeQaRetriever>();
 builder.Services.AddSingleton<KnowledgeQaRuntimeFactory>();
+// 知识库应用模式策略：每个模式独立实现，注册表按 ApplicationMode 解析
+builder.Services.AddSingleton<IKnowledgeQaMode, FixedPipelineQaMode>();
+builder.Services.AddSingleton<IKnowledgeQaMode, ConversationalQaMode>();
+builder.Services.AddSingleton<IKnowledgeQaMode, ToolCallingQaMode>();
+builder.Services.AddSingleton<KnowledgeQaModeRegistry>();
 ```
 
 启动时在 `settingsStore.Load()` 后、`agentService.ApplySettingsAsync(settings)` 前完成知识库的轻量初始化（读 catalog，必要时按启用模式校验/重建派生索引；**不要**在启动时做 LLM 调用）；初始化失败写入日志，若 `KnowledgeQa.Enabled=true` 则让 Agent 构建失败并在 UI 显示原因，普通模式照常启动。`MainWindow`/`SettingsWindow` 的 ViewModel 通过 DI 拿依赖（现有风格是构造函数注入），新窗口 ViewModel 同样注册为 transient。
@@ -990,12 +1335,16 @@ builder.Services.AddSingleton<KnowledgeQaRuntimeFactory>();
 
 `SettingsWindow.xaml` 现有三个 TabItem（通用 / 模型 / 工具）。新增第四个 TabItem `Header="知识库问答"`，仅放最低限度、必须由用户控制的项：
 
-- `启用知识库问答模式` 复选开关 + 说明：“开启后所有对话按知识库证据回答；通用工具与通用系统提示词不生效。保存后重建 Agent，历史消息保留。”
-- 状态摘要：当前存储模式（只读）、知识库路径（只读，`AppContext.BaseDirectory\knowledge` 的绝对路径显示，可复制）、活动/全部文档数量、索引状态（ready / 重建中 / 失败）。
+- `启用知识库问答模式` 复选开关 + 说明：“开启后所有对话进入知识库应用模式；具体行为由应用模式决定。保存后重建 Agent，历史消息保留。”
+- `应用模式` 下拉框（新增）：`固定流水线（当前）`、`多轮编排`、`通用工具调用`，下方显示当前模式的一句话说明与约束提示：
+  - 固定流水线：单次检索、严格证据拒答、无通用工具；
+  - 多轮编排：支持多轮改写/补充检索/澄清、严格证据拒答、无通用工具；
+  - 通用工具调用：挂载启用通用工具，知识库查询作为一个只读工具；允许模型使用通用工具与自身知识，证据约束较弱。
+- 状态摘要：当前存储模式（只读）、当前应用模式（只读/与下拉框一致）、知识库路径（只读，`AppContext.BaseDirectory\knowledge` 的绝对路径显示，可复制）、活动/全部文档数量、索引状态（ready / 重建中 / 失败）。
 - `打开知识库…` 按钮 → 打开 `KnowledgeLibraryWindow`；`重建索引` 按钮（带确认/进度）。
-- 高级参数（TopK、候选数、深度、节点数、RecentTurns、MinImageSide、StorageType、CaptionModel、ModuleFilter）本期**不强制**全部做成控件；可在 `appsettings.json` / `settings.json` 手改，窗口至少显示 “高级参数见 settings.json” 的说明。若做控件，须与 §6.1 同步校验。
+- 高级参数（TopK、候选数、深度、节点数、RecentTurns、ConversationHistoryTurns、EnableQueryRewrite、ReusePreviousEvidence、MaxSupplementalRetrievalRounds、EnableClarification、MaxKnowledgeToolCalls、MinImageSide、StorageType、CaptionModel、ModuleFilter）本期**不强制**全部做成控件；可在 `appsettings.json` / `settings.json` 手改，窗口至少显示 “高级参数见 settings.json” 的说明。若做控件，须与 §6.1 同步校验；`ApplicationMode` 与模式相关字段随保存完整带入，不得因切换模式丢失。
 - 保存时：`SettingsViewModel.SaveAsync` 必须把 `KnowledgeQa` 完整对象带入 `new AppSettings`（含用户未在 UI 中改过的高级字段），并在 `_settingsStore.Save` **之前**做 `KnowledgeQaOptions.Validate()`；校验失败只设 `StatusMessage` 并留在窗口，不保存/不关窗（见 §6.4）。校验通过才走既有 `Save → ApplySettingsAsync → RequestClose(true)`。
-- 「通用」页的 `SystemPrompt` 在启用后无效：在该页或「知识库问答」Tab 给出明确提示；不要假装它仍然生效。
+- 「通用」页的 `SystemPrompt` 在模式一/二下无效、在模式三下生效并追加知识库工具指引：在该页或「知识库问答」Tab 按当前应用模式给出明确提示；不要假装它在所有模式下都生效。
 
 ### 11.2 知识库窗口 `KnowledgeLibraryWindow`
 
@@ -1022,9 +1371,9 @@ builder.Services.AddSingleton<KnowledgeQaRuntimeFactory>();
 
 ### 11.3 主聊天窗口
 
-- 标题栏/状态区：现有模型状态旁增加“知识库问答”徽标/状态文本（仅在 `KnowledgeQa.Enabled=true` 时显示，如 `知识库问答 · 就绪` 或 `检索中…`）；不改变按钮语义和布局结构。
-- 回答过程中：`Status` 事件更新状态栏/临时提示为“正在检索知识库…”（预检期间）；助手气泡仍按现有 AssistantText 流式追加，用户问题先显示。
-- 助手消息模板：`MarkdownView` 下方增加：
+- 标题栏/状态区：现有模型状态旁增加“知识库问答”徽标/状态文本（仅在 `KnowledgeQa.Enabled=true` 时显示，如 `知识库问答 · 固定流水线 · 就绪`、`知识库问答 · 多轮编排 · 检索中…`、`知识库问答 · 通用工具调用`）；不改变按钮语义和布局结构。
+- 回答过程中：`Status` 事件更新状态栏/临时提示为“正在检索知识库…”（模式一预检、模式二初始检索/补充检索、模式三工具调用期间）；模式二可按“正在理解问题 → 正在检索知识库 → 正在补充检索 → 正在生成回答”分阶段；助手气泡仍按现有 AssistantText 流式追加，用户问题先显示。模式三的 `knowledge_query` 工具调用沿用 ToolCall/ToolResult 事件显示。
+- 助手消息模板：`MarkdownView` 下方增加（模式三的来源需支持按知识库工具调用增量更新/合并，以 `docId+nodeId` 去重）：
 
 ```text
 [1] 《XX仪器操作手册》v3.2 · 第三章 校准 > 3.2 零点校准 · 第 18–20 页
@@ -1042,8 +1391,10 @@ builder.Services.AddSingleton<KnowledgeQaRuntimeFactory>();
 
 | 场景 | 位置/形式 | 文案要点 |
 |---|---|---|
-| 预检中 | 状态栏 | 正在检索知识库… |
-| 零命中 | 助手消息 | §9.4 固定拒答 + 库为空时附导入提示 |
+| 预检中 | 状态栏 | 正在检索知识库…（模式二可显示理解问题/补充检索阶段） |
+| 零命中 | 助手消息 | 模式一/二：§9.4 固定拒答 + 库为空时附导入提示；模式二可澄清；模式三：工具返回无命中结果，由模型决定后续 |
+| 模式三未调用知识库 | 状态/调试 | 提示“通用工具调用模式未检索知识库/证据约束较弱”，用于区分模式语义 |
+| 模式二澄清 | 助手消息 | 正常澄清提问，不用红色错误样式；记录 PendingClarification |
 | 扫描件 | 导入失败详情 | “第 x、y 页疑似扫描页：未检测到文本层；本版本不支持 OCR，已终止导入。” |
 | 非支持格式 | 导入预检 | “仅支持 .docx 与含文本层的 PDF。” |
 | 重复文件 | 导入提示 | “该文件已导入知识库（SHA-256 相同）。” |
@@ -1184,6 +1535,22 @@ builder.Services.AddSingleton<KnowledgeQaRuntimeFactory>();
 - Release 构建 0 错误；发布单文件包含 SQLite 原生库与（若启用）PDFium；依赖许可清单无 AGPL、无 Python 运行时。
 - 性能：`sqlite` 模式相比纯 JSON 的查询延迟、BM25 对候选文档数的收敛效果有实测记录（而非只凭设计假设）；导航 LLM 调用量/耗时有埋点数据，确认不超预算。
 
+### 14.5 知识库应用模式增量实施与验收（待实现）
+
+本节对应 §9.8 的增量设计，不改变上面已实现的 `fixed_pipeline` 基线。建议按三个阶段推进：
+
+1. **P6 模式骨架与配置**：`ApplicationMode` 配置/校验/Clone/设置保存；`IKnowledgeQaMode`、`KnowledgeQaModeRegistry`、`KnowledgeQaModeBase`；把现有 `AgentFactory`/`AgentService` 的 QA 分支重构进 `FixedPipelineQaMode`，确保默认配置与现有全部测试零回归；`AgentRuntime` 持有模式实例。
+2. **P7 `conversational`**：`ConversationQaState` 与 `ConversationDocument.QaState` 持久化；`QaQueryPlanner`（结构化 JSON + 确定性回退）；上一轮证据引用恢复；有界补充检索与证据账本；澄清/零命中进入宿主历史；设置页应用模式下拉与状态展示。
+3. **P8 `tool_calling`**：`knowledge_query` 只读 `AITool`、参数校验与调用上限；通用工具集/确认包装接入；`EvidenceLedger` 与增量 `QaSources`；知识库工具结果在 `SessionJson` 中脱敏；工具模式零命中/错误结果与调试记录。
+
+验收用例至少包括：
+
+- **模式选择与兼容**：旧 `settings.json` 无 `ApplicationMode` 时继承默认 `fixed_pipeline`；非法值不落盘、不静默回退；修改模型/工具后保存不丢 `ApplicationMode` 及模式二/三字段；模式一全部现有测试通过。
+- **模式二多轮**：连续追问的查询重写命中预期章节；上一轮证据按引用恢复且文档删除时安全降级；补充检索达到上限停止；零命中/澄清进入模型历史但证据全文不进入 `SessionJson`；未命中仍不调用生成（澄清分支除外）；`ConversationDocument` 旧版本无 `QaState` 可正常加载。
+- **模式三工具**：启用通用工具时 Agent 工具列表包含通用工具与 `knowledge_query`；模型多次调用知识库工具时来源去重、编号连续、`QaSources` 增量/最终一致；超过调用上限工具返回明确提示；无命中返回工具结果而非固定拒答；`SessionJson` 不含父块证据全文/图片字节；普通工具确认逻辑不回归。
+- **模式切换**：在三种模式与普通模式间切换，UI 历史消息保留；会话恢复失败按降级新会话处理且不丢用户消息、不崩溃；模式三的工具历史恢复到模式一/二时不污染证据注入。
+- **配置/UI/构建**：`SettingsWindow` 下拉框与提示能正常构造；`dotnet build -c Release` 0 错误；新增测试全部通过。
+
 ---
 
 ## 15. 风险与注意事项
@@ -1202,7 +1569,10 @@ builder.Services.AddSingleton<KnowledgeQaRuntimeFactory>();
 12. **引用持久化与文件生命周期**：来源只存元数据（不存父块全文）；删除文档/图片后旧会话的来源卡片可能指向不存在的文件，必须显示占位而非崩溃；`SessionJson` 不应含证据全文（须配 §9.5 的过滤式历史提供者，默认行为不满足）。`QaSources` 在流式结束/取消时的时序要按现有 `Progress<T>` 确保挂到正确助手消息（取消不挂半截来源）。
 13. **全局模式切换的体验风险**：QA 模式会替换系统提示词、卸载工具，且所有会话生效；用户从普通模式切过来可能惊讶。UI 必须在设置和状态区明示，切回普通模式恢复原配置；切换时沿用会话导出/重建/恢复流程，恢复失败按现有降级保留消息。
 14. **依赖与发布**：Sqlite 原生库 `e_sqlite3` 与 Docnet 的 PDFium 原生库必须随单文件发布并在干净机器验证；PdfPig/OpenXML 的锁版本和许可证登记；禁止引入 AGPL 组件或 Python 运行时。Docnet 仅在 `RenderPageImages=true` 才加载，但原生库仍在包内，需评估体积。
-15. **测试与声明**：当前仓库没有这些实现，也没有新增测试；上述验证均是计划。最终文档/README 不要把设计写成“已实现”；里程碑每步以可复现夹具与 Release 构建为准。
+15. **测试与声明**：上述基线验证已实现并有测试；§9.8 三种应用模式（除已实现的 `fixed_pipeline` 外）及 §14.5 仍为计划，尚无完整实现与测试。最终文档/README 不要把新增模式写成“已实现”；每一步以可复现夹具与 Release 构建为准。
+16. **模式切换与会话兼容**：三种模式的 Agent 构造、工具列表、历史形状不同（模式三含工具消息、模式二含 `QaState`）。切换模式必须保留 UI 消息；`DeserializeSessionAsync` 失败时只能降级新会话，不能丢用户消息或把旧模式证据/工具结果误当新模式证据。`QaState` 与 `Sources` 要向后兼容旧会话。
+17. **模式二成本、延迟与上下文陈旧**：查询规划与补充检索会增加读取模型调用；必须用读取模型、设置补充轮数/历史轮数上限、低延迟快路径，并记录调用量。活动文档/旧证据引用不能无限沿用；主题切换、文档删除/禁用、模式切换后必须清理或降级，避免检索被旧上下文锁死或引用失效节点。
+18. **模式三证据弱化与工具污染**：`tool_calling` 允许通用工具和模型知识，可能绕过知识库编造回答，必须通过设置页/徽标明示语义差异，并用工具指引尽量引导调用 `knowledge_query`；同时要限制知识库/总工具调用轮次防死循环，且验证 1.29.0 下工具调用/结果的会话存储过滤（与 §9.5 同类 P0 验证），确保父块全文不落入 `SessionJson`。
 
 ---
 
@@ -1211,9 +1581,9 @@ builder.Services.AddSingleton<KnowledgeQaRuntimeFactory>();
 本方案把文档知识库问答落到当前 RackAgent 的真实结构上：
 
 - **同一个进程、同一套模型配置**：WPF 宿主内新增 `KnowledgeQa` 模块，复用 `IChatClientFactory` 与全局默认模型；导航与生成共用模型与 `IChatClient`。私有化时把现有提供商指向本地 OpenAI 兼容服务即可。
-- **一个开关、两种模式**：`KnowledgeQa.Enabled` 默认关闭；关闭时普通对话、工具、提示词零回归；打开后使用固定 QA 指令、不挂工具，由 `AgentService` 预检 → `KnowledgeQaRetriever` → 零命中固定拒答 → `TextSearchProvider(BeforeAIInvoke)` 注入 + 过滤式 `ChatHistoryProvider`（证据不落会话）→ 生成 → 结构化来源。
+- **一个开关、普通模式 + 三种知识库应用模式**：`KnowledgeQa.Enabled` 默认关闭；关闭时普通对话、工具、提示词零回归。打开后通过 `ApplicationMode` 选择 Strategy 实现：`fixed_pipeline`（当前实现，零回归的固定单次预检→注入→生成）、`conversational`（多轮查询理解、证据复用、有界补充检索与澄清，仍严格证据约束）、`tool_calling`（通用工具调用，知识库查询作为一个只读工具，证据约束较弱但更灵活）。模式一/二继续由 `KnowledgeQaRetriever` + `TextSearchProvider(BeforeAIInvoke)` 注入 + 过滤式 `ChatHistoryProvider`（证据不落会话）→ 生成 → 结构化来源。
 - **证据链完整**：PageIndex 风格树导航返回完整父块，caption 在切块前并入正文；来源卡片、PDF 页码/Word 章节路径与截图缩略图沿 `AgentStreamEvent → ChatMessageViewModel → PersistedMessage` 持久化；无证据不调用生成模型。
 - **存储稳妥可审计、可随包发布**：`<exe 所在目录>\knowledge` 下 JSON 是唯一事实来源；SQLite 与 FTS5 是可重建派生层，用一个 `StorageType` 控制三层；BM25 仅做文档级初筛、默认关闭、中文分词在应用层安全完成。知识库根与 `AppDataPaths.Root` 解耦，处理完成的目录可与 exe 一起发布。
 - **工程细节按代码落实**：新增配置必须同步 `AppSettings.Clone` / `SettingsStore` / `SettingsViewModel.SaveAsync`；MAF 1.29.0 的真实 API 为 sealed `TextSearchProvider`、`TextSearchProviderOptions.TextSearchBehavior.BeforeAIInvoke`、嵌套结果类型、`AsAIAgent(ChatClientAgentOptions)`；Word 不虚构页码；`docs_fts` 含 `doc_id`；不把 `temperature=0.1` 强加给不接受它的模型。
 
-本稿为设计依据，已按 §14 的里程碑、验证与验收实施，并在文首更新实现状态（2027-01-02）；后续增量功能与验收数据可在实现状态或 `DESIGN.md` 中继续补充。
+本稿为设计依据，已按 §14 的里程碑、验证与验收实施，并在文首更新实现状态（2027-01-02）；§9.8 的三种知识库应用模式（其中 `fixed_pipeline` 为现有实现）与 §14.5 增量计划待实现，后续增量功能与验收数据可在实现状态或 `DESIGN.md` 中继续补充。
